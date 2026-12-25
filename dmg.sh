@@ -15,7 +15,7 @@ set -euo pipefail
 cd "$(dirname "$0")"
 
 APP_NAME="FastCleanup"
-VERSION="${VERSION:-1.3}"
+VERSION="${VERSION:-1.4}"
 APP="dist/$APP_NAME.app"
 DMG="dist/$APP_NAME-$VERSION.dmg"
 STAGE="dist/dmg-stage"
@@ -49,7 +49,7 @@ fi
 
 # 1. Build + sign the app.
 echo "▶ Building + signing app…"
-SIGN_ID="$APPLE_SIGNING_IDENTITY" ./build.sh >/dev/null
+SIGN_ID="$APPLE_SIGNING_IDENTITY" VERSION="$VERSION" ./build.sh >/dev/null
 echo "  ✓ $APP"
 
 # 2. Stage app + drag-to-Applications symlink, then build a compressed DMG.

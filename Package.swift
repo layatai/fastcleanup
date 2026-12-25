@@ -6,6 +6,7 @@ let package = Package(
     platforms: [.macOS(.v14)],
     products: [.executable(name: "FastCleanup", targets: ["FastCleanup"])],
     targets: [
-        .executableTarget(name: "FastCleanup", path: "Sources/FastCleanup")
+        .executableTarget(name: "FastCleanup", path: "Sources/FastCleanup"),
+        .testTarget(name: "FastCleanupTests", dependencies: ["FastCleanup"])
     ]
 )

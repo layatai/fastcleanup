@@ -21,8 +21,8 @@ final class ResultsWindowController: NSObject, NSWindowDelegate {
             w.styleMask = [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView]
             w.title = "FastCleanup"
             w.titlebarAppearsTransparent = false
-            w.setContentSize(NSSize(width: 940, height: 620))
-            w.contentMinSize = NSSize(width: 780, height: 480)
+            w.setContentSize(NSSize(width: 1040, height: 660))
+            w.contentMinSize = NSSize(width: 940, height: 480)
             w.isReleasedWhenClosed = false
             w.delegate = self
             w.center()
@@ -35,7 +35,13 @@ final class ResultsWindowController: NSObject, NSWindowDelegate {
     }
 
     func windowWillClose(_ notification: Notification) {
-        // Back to a pure menu-bar utility (no Dock icon) when the window is dismissed.
-        NSApp.setActivationPolicy(.accessory)
+        let closingWindow = notification.object as? NSWindow
+        let hasAnotherVisibleWindow = NSApp.windows.contains {
+            $0 !== closingWindow && $0.isVisible && $0.styleMask.contains(.titled)
+        }
+        if !hasAnotherVisibleWindow {
+            // Back to a pure menu-bar utility only after the last real window closes.
+            NSApp.setActivationPolicy(.accessory)
+        }
     }
 }
