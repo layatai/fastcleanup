@@ -1,13 +1,34 @@
 import AppKit
 import SwiftUI
 
+/// What the results window shows, shared with the menu bar's commands.
+@MainActor
+final class WindowModel: ObservableObject {
+    static let shared = WindowModel()
+    static let overviewID = "overview"
+
+    struct ReviewRequest: Identifiable {
+        let id = UUID()
+        let categories: Set<String>
+    }
+
+    @Published var page: String? = overviewID
+    @Published var filter = DetailWindowView.ItemFilter.all
+    @Published var showInspector = true
+    @Published var reviewing: ReviewRequest?
+    weak var searchField: NSSearchField?
+
+    func review(_ categories: Set<String>) { reviewing = ReviewRequest(categories: categories) }
+    func focusSearch() { searchField?.window?.makeFirstResponder(searchField) }
+}
+
 /// Lazily creates and shows the native results window on demand. Using an AppKit
 /// window (rather than a SwiftUI `Window` scene) keeps this menu-bar/agent app from
 /// auto-opening a window at launch, and lets us flip the activation policy to
 /// `.regular` only while the window is visible — so a Dock icon and app menu appear
 /// when there's a real window, and disappear again once it closes.
 @MainActor
-final class ResultsWindowController: NSObject, NSWindowDelegate {
+final class ResultsWindowController {
     static let shared = ResultsWindowController()
     private var window: NSWindow?
 
@@ -21,10 +42,9 @@ final class ResultsWindowController: NSObject, NSWindowDelegate {
             w.styleMask = [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView]
             w.title = "FastCleanup"
             w.titlebarAppearsTransparent = false
-            w.setContentSize(NSSize(width: 1040, height: 660))
-            w.contentMinSize = NSSize(width: 940, height: 480)
+            w.setContentSize(NSSize(width: 1100, height: 680))
+            w.contentMinSize = NSSize(width: 960, height: 480)
             w.isReleasedWhenClosed = false
-            w.delegate = self
             w.center()
             w.setFrameAutosaveName("FastCleanupResultsWindow")
             window = w
@@ -32,16 +52,5 @@ final class ResultsWindowController: NSObject, NSWindowDelegate {
         NSApp.setActivationPolicy(.regular)
         window?.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
-    }
-
-    func windowWillClose(_ notification: Notification) {
-        let closingWindow = notification.object as? NSWindow
-        let hasAnotherVisibleWindow = NSApp.windows.contains {
-            $0 !== closingWindow && $0.isVisible && $0.styleMask.contains(.titled)
-        }
-        if !hasAnotherVisibleWindow {
-            // Back to a pure menu-bar utility only after the last real window closes.
-            NSApp.setActivationPolicy(.accessory)
-        }
     }
 }

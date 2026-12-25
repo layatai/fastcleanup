@@ -84,7 +84,7 @@ warning-free. Requires **macOS 14+**.
 | Category | What it targets | Default |
 |---|---|---|
 | **Application Caches** | `~/Library/Caches` (browser/app caches; quit active apps first) | ⚠️ |
-| **Validated Regenerable Caches** | Known updater/tool caches verified during a real cleanup | ✅ |
+| **Tool Caches** | Known updater/tool caches verified during a real cleanup | ✅ |
 | **Editor State Backups** | Stale `*.vscdb.backup` in Cursor / VS Code globalStorage (live DB kept) | ✅ |
 | **App Data Caches** | Cache-only data inside Cursor, Claude, VS Code, etc. | ⚠️ |
 | **Xcode DerivedData** | Build intermediates & indexes | ✅ |

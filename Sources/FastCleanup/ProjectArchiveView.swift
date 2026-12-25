@@ -20,8 +20,6 @@ private struct ProjectArchiveContent: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            header
-            Divider()
             controls
             Divider()
             projectList
@@ -29,13 +27,21 @@ private struct ProjectArchiveContent: View {
             footer
         }
         .navigationTitle("Archive Projects")
+        .navigationSubtitle("Checked .tar.zst archives, one per project")
+        .toolbar {
+            Button { state.scan() } label: {
+                Label(state.isScanning ? "Scanning…" : "Scan Again", systemImage: "arrow.clockwise")
+            }
+            .help("Scan for inactive projects")
+            .disabled(state.isScanning || state.isArchiving || mainAppBusy)
+        }
         .frame(minWidth: 680, minHeight: 500)
         .onAppear {
             if state.candidates.isEmpty && !state.isScanning { state.scan() }
         }
-        .alert("Archive selected projects?", isPresented: $isConfirmingArchive) {
+        .alert("Archive \(projectCount)?", isPresented: $isConfirmingArchive) {
             Button("Cancel", role: .cancel) {}
-            Button("Create Archives") {
+            Button(deletesSources ? "Archive and Delete Projects" : "Archive", role: deletesSources ? .destructive : nil) {
                 state.archiveSelected(useTrash: useTrash)
             }
         } message: {
@@ -43,57 +49,31 @@ private struct ProjectArchiveContent: View {
         }
     }
 
-    private var header: some View {
-        HStack(spacing: 14) {
-            Image(systemName: "archivebox.fill")
-                .font(.system(size: 30))
-                .foregroundStyle(.tint)
-            VStack(alignment: .leading, spacing: 3) {
-                Text("Verified Project Archives")
-                    .font(.title2.bold())
-                Text("One .tar.zst per project · checksums and report included")
-                    .foregroundStyle(.secondary)
-            }
-            Spacer()
-            if state.isScanning || state.isArchiving {
-                ProgressView(value: state.progress.fraction)
-                    .frame(width: 150)
-            }
-        }
-        .padding(18)
+    private var projectCount: String {
+        "\(state.selected.count) project\(state.selected.count == 1 ? "" : "s")"
     }
+    private var deletesSources: Bool { state.removeAfterVerification && !useTrash }
 
     private var controls: some View {
         VStack(spacing: 12) {
-            HStack {
-                Stepper(
-                    "Inactive for \(state.olderThanDays)+ days",
-                    value: $state.olderThanDays,
-                    in: 30...730,
-                    step: 30
-                )
+            Stepper("Inactive for at least \(state.olderThanDays) days",
+                    value: $state.olderThanDays, in: 30...730, step: 30)
+                .monospacedDigit()
                 .disabled(state.isScanning || state.isArchiving)
-                Spacer()
-                Button {
-                    state.scan()
-                } label: {
-                    Label(state.isScanning ? "Scanning…" : "Scan", systemImage: "arrow.clockwise")
-                }
-                .disabled(state.isScanning || state.isArchiving || mainAppBusy)
-            }
+                .frame(maxWidth: .infinity, alignment: .leading)
             HStack {
-                Image(systemName: "externaldrive")
+                Text("Save to")
+                Text(state.destinationURL.map(Format.displayPath) ?? "No folder chosen")
                     .foregroundStyle(.secondary)
-                Text(state.destinationURL.map(Format.displayPath) ?? "No destination selected")
-                    .lineLimit(1)
-                    .truncationMode(.middle)
+                    .lineLimit(1).truncationMode(.middle)
                 Spacer()
-                Button("Choose…") { state.chooseDestination() }
+                Button("Choose Folder…") { state.chooseDestination() }
                     .disabled(state.isArchiving)
             }
             if let toolMessage = state.archiveToolMessage {
-                Label(toolMessage, systemImage: "exclamationmark.triangle.fill")
-                    .foregroundStyle(.orange)
+                Label { Text(toolMessage).textSelection(.enabled) } icon: {
+                    Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+                }
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
@@ -103,67 +83,81 @@ private struct ProjectArchiveContent: View {
     private var projectList: some View {
         Group {
             if state.isScanning && state.candidates.isEmpty {
-                ProgressView("Scanning top-level projects…")
+                ProgressView("Looking for inactive projects…")
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if state.candidates.isEmpty {
                 ContentUnavailableView(
                     "No Inactive Projects",
                     systemImage: "archivebox",
-                    description: Text("Adjust the inactivity threshold and scan again.")
+                    description: Text("Lower the number of days, then scan again.")
                 )
             } else {
                 List(state.candidates) { project in
-                    Toggle(isOn: Binding(
-                        get: { state.selected.contains(project.id) },
-                        set: { _ in state.toggle(project.id) }
-                    )) {
+                    HStack(spacing: 10) {
+                        Toggle("Archive \(project.name)", isOn: Binding(
+                            get: { state.selected.contains(project.id) },
+                            set: { _ in state.toggle(project.id) }
+                        ))
+                        .toggleStyle(.checkbox).labelsHidden()
                         HStack(spacing: 10) {
                             Image(systemName: project.isGitRepository
                                   ? "arrow.triangle.branch" : "folder")
                                 .foregroundStyle(.secondary)
+                                .frame(width: 18)
+                                .accessibilityHidden(true)
                             VStack(alignment: .leading, spacing: 2) {
-                                Text(project.name).fontWeight(.medium)
+                                Text(project.name)
                                 Text("Modified \(Format.relativeDate(project.modified))")
                                     .font(.caption)
                                     .foregroundStyle(.secondary)
                             }
                             Spacer()
-                            Text(Format.bytes(project.size))
-                                .monospacedDigit()
-                                .foregroundStyle(.secondary)
+                            Text(Format.bytes(project.size)).monospacedDigit()
                         }
+                        .contentShape(Rectangle())
+                        .onTapGesture { state.toggle(project.id) }
                     }
-                    .toggleStyle(.checkbox)
+                    .disabled(state.isArchiving)
                 }
             }
         }
     }
 
     private var footer: some View {
-        VStack(spacing: 10) {
+        VStack(alignment: .leading, spacing: 12) {
             HStack {
                 Button("Select All") { state.selectAll() }
                     .disabled(state.candidates.isEmpty || state.isArchiving)
-                Button("Clear") { state.clearSelection() }
+                Button("Deselect All") { state.clearSelection() }
                     .disabled(state.selected.isEmpty || state.isArchiving)
                 Spacer()
-                Text("\(state.selected.count) selected · \(Format.bytes(state.selectedSize))")
+                Text("\(projectCount) selected, \(Format.bytes(state.selectedSize))")
                     .foregroundStyle(.secondary)
                     .monospacedDigit()
             }
-            Toggle("Remove verified source projects after archiving",
-                   isOn: $state.removeAfterVerification)
-                .disabled(state.isArchiving)
-            Text(removalHelp)
-                .font(.caption)
-                .foregroundStyle(state.removeAfterVerification && !useTrash ? .red : .secondary)
-                .frame(maxWidth: .infinity, alignment: .leading)
+            Toggle(isOn: $state.removeAfterVerification) {
+                Text(useTrash ? "Move projects to the Trash after archiving"
+                              : "Delete projects permanently after archiving")
+                Label {
+                    Text(removalHelp)
+                } icon: {
+                    if deletesSources {
+                        Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.red)
+                    }
+                }
+            }
+            .disabled(state.isArchiving)
             HStack {
+                if state.isArchiving {
+                    ProgressView(value: state.progress.fraction).frame(width: 140)
+                        .accessibilityLabel("Archiving")
+                }
                 if let message = state.statusMessage {
                     Text(message)
                         .font(.callout)
                         .foregroundStyle(.secondary)
                         .lineLimit(2)
+                        .help(message)
                 }
                 Spacer()
                 if state.lastReportURL != nil {
@@ -172,11 +166,9 @@ private struct ProjectArchiveContent: View {
                 if state.lastArchiveDirectory != nil {
                     Button("Show Archives") { state.revealArchiveDirectory() }
                 }
-                Button {
+                Button(state.isArchiving ? "Archiving…"
+                       : state.selected.isEmpty ? "Archive…" : "Archive \(projectCount)…") {
                     isConfirmingArchive = true
-                } label: {
-                    Label(state.isArchiving ? "Archiving…" : "Archive Selected",
-                          systemImage: "archivebox.fill")
                 }
                 .buttonStyle(.borderedProminent)
                 .disabled(!state.canArchive || mainAppBusy)
@@ -186,25 +178,17 @@ private struct ProjectArchiveContent: View {
     }
 
     private var confirmationMessage: String {
-        var message = "FastCleanup will create \(state.selected.count) individual .tar.zst "
-            + "archive\(state.selected.count == 1 ? "" : "s"), verify every archive, "
-            + "and write SHA256SUMS plus detailed reports."
-        if state.removeAfterVerification {
-            message += useTrash
-                ? " Only after all archives pass, source projects will move to Trash."
-                : " Only after all archives pass, source projects will be permanently deleted."
-        } else {
-            message += " Source projects will remain unchanged."
-        }
-        return message
+        let intro = "Each project gets its own archive, which is checked before anything else happens."
+        guard state.removeAfterVerification else { return intro + " Your projects stay where they are." }
+        return intro + (useTrash
+            ? " If every archive passes, the projects move to the Trash."
+            : " If every archive passes, the projects are deleted permanently. This cannot be undone.")
     }
 
     private var removalHelp: String {
-        guard state.removeAfterVerification else {
-            return "Off by default. Archives are created and verified without changing source projects."
-        }
+        guard state.removeAfterVerification else { return "When this is off, your projects stay where they are." }
         return useTrash
-            ? "Verified sources move to Trash and remain recoverable; empty Trash later to reclaim space."
-            : "Permanent-delete mode is enabled in FastCleanup settings. Verified sources cannot be recovered."
+            ? "Only if every archive passes its check. Empty the Trash to get the space back."
+            : "Only if every archive passes its check. Deleted projects can't be recovered, because Move to Trash is off in Settings."
     }
 }

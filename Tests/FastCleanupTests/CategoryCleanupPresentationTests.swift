@@ -82,6 +82,22 @@ final class CleanReportTests: XCTestCase {
         XCTAssertEqual(headline(0, 0), "Nothing was freed")
     }
 
+    func testUnmeasuredSpaceIsNotReportedAsNothing() {
+        let skipped = [SkippedItem(name: "docker", reason: "not running")]
+        func report(_ skipped: [SkippedItem]) -> CleanReport {
+            CleanReport(outcome: CleanOutcome(freed: 0, trashed: 0, skipped: skipped), freeBefore: 1, freeAfter: 2)
+        }
+        XCTAssertEqual(report([]).headline, "Cleanup finished")
+        XCTAssertTrue(report([]).didWork)
+        XCTAssertEqual(report(skipped).headline, "Nothing was freed")
+    }
+
+    func testDiskBarGoalMark() {
+        XCTAssertEqual(DiskBar.goalPosition(goal: 25, total: 100), 0.75)
+        XCTAssertNil(DiskBar.goalPosition(goal: 100, total: 100))
+        XCTAssertNil(DiskBar.goalPosition(goal: 25, total: 0))
+    }
+
     func testCleaningDeletesItemsButLeavesTheTrashAloneInTrashMode() throws {
         let folder = FileManager.default.temporaryDirectory.appending(path: "CleanReportTests-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)

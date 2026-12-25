@@ -154,12 +154,16 @@ struct CleanReport: Sendable {
         self.freeAfter = freeAfter
     }
 
+    private var finishedUnmeasured: Bool { skipped.isEmpty && freeAfter > freeBefore }
+    var didWork: Bool { freed > 0 || trashed > 0 || finishedUnmeasured }
+
     var headline: String {
         switch (freed > 0, trashed > 0) {
         case (true, true): "Freed \(Format.bytes(freed)), moved \(Format.bytes(trashed)) to the Trash"
         case (false, true): "Moved \(Format.bytes(trashed)) to the Trash"
         case (true, false): "Freed \(Format.bytes(freed))"
-        case (false, false): "Nothing was freed"
+        // Tools like Docker free space that can't be measured per item.
+        case (false, false): finishedUnmeasured ? "Cleanup finished" : "Nothing was freed"
         }
     }
 }

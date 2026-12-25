@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 
 @MainActor
-final class ProjectArchiveWindowController: NSObject, NSWindowDelegate {
+final class ProjectArchiveWindowController {
     static let shared = ProjectArchiveWindowController()
     private var window: NSWindow?
 
@@ -20,7 +20,6 @@ final class ProjectArchiveWindowController: NSObject, NSWindowDelegate {
             newWindow.setContentSize(NSSize(width: 820, height: 640))
             newWindow.contentMinSize = NSSize(width: 680, height: 500)
             newWindow.isReleasedWhenClosed = false
-            newWindow.delegate = self
             newWindow.center()
             newWindow.setFrameAutosaveName("FastCleanupProjectArchiveWindow")
             window = newWindow
@@ -28,15 +27,5 @@ final class ProjectArchiveWindowController: NSObject, NSWindowDelegate {
         NSApp.setActivationPolicy(.regular)
         window?.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
-    }
-
-    func windowWillClose(_ notification: Notification) {
-        let closingWindow = notification.object as? NSWindow
-        let hasAnotherVisibleWindow = NSApp.windows.contains {
-            $0 !== closingWindow && $0.isVisible && $0.styleMask.contains(.titled)
-        }
-        if !hasAnotherVisibleWindow {
-            NSApp.setActivationPolicy(.accessory)
-        }
     }
 }

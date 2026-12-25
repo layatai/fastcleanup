@@ -2,10 +2,14 @@ import SwiftUI
 
 enum Format {
     static func bytes(_ b: Int64) -> String {
-        ByteCountFormatter.string(fromByteCount: b, countStyle: .file)
+        let f = ByteCountFormatter()
+        f.countStyle = .file
+        f.allowsNonnumericFormatting = false    // "0 bytes", not "Zero KB"
+        return f.string(fromByteCount: b)
     }
     static func relativeDate(_ d: Date?) -> String {
         guard let d else { return "never" }
+        if abs(d.timeIntervalSinceNow) < 60 { return "just now" }
         let f = RelativeDateTimeFormatter()
         f.unitsStyle = .abbreviated
         return f.localizedString(for: d, relativeTo: Date())

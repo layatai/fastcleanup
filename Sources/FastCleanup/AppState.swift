@@ -3,6 +3,8 @@ import SwiftUI
 
 @MainActor
 final class AppState: ObservableObject {
+    static let shared = AppState()
+
     struct ScanProgress {
         var total = 0
         var completed = 0
@@ -52,7 +54,7 @@ final class AppState: ObservableObject {
         }
     }
 
-    /// Categories with measured bytes — drives the donut and the reclaimable total.
+    /// Categories with measured bytes — drives the reclaimable total.
     var nonEmptyResults: [CategoryResult] { results.filter { $0.totalSize > 0 } }
     /// Rows to list. Command/dedupe categories stay listed at 0 bytes: they have no
     /// cheap size estimate, so hiding them would hide the only way to run them.

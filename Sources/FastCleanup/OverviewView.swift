@@ -38,7 +38,7 @@ struct OverviewView: View {
                     .buttonStyle(.borderedProminent)
                     .disabled(!state.canCleanSelection)
             }
-            DiskBar(disk: state.disk, selected: state.selectedSize, found: state.reclaimable)
+            DiskBar(disk: state.disk, selected: state.selectedSize, found: state.reclaimable, goal: state.freeSpaceGoal)
             GoalLine()
             if state.isScanning {
                 HStack(spacing: 8) {
@@ -121,16 +121,21 @@ struct GoalLine: View {
     @EnvironmentObject private var state: AppState
     var body: some View {
         Text(state.freeSpaceGap > 0
-             ? "\(Format.bytes(state.freeSpaceGap)) short of your \(state.freeSpaceGoalGiB) GiB goal"
-             : "Above your \(state.freeSpaceGoalGiB) GiB goal")
+             ? "\(Format.bytes(state.freeSpaceGap)) short of your \(Format.bytes(state.freeSpaceGoal)) goal"
+             : "Above your \(Format.bytes(state.freeSpaceGoal)) goal")
             .font(.caption).foregroundStyle(.secondary).monospacedDigit()
     }
 }
 
+/// Selected space sits right beside free space, so the bar shows what cleaning gets you:
+/// reach the goal mark and the goal is met.
 struct DiskBar: View {
     let disk: DiskSpace
     let selected: Int64
     let found: Int64
+    let goal: Int64
+    var showsLegend = true
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private struct Segment: Identifiable {
         let id: String
@@ -142,11 +147,17 @@ struct DiskBar: View {
         // Categories can overlap a little, so never draw more than the disk really uses.
         let found = min(found, disk.used), selected = min(selected, found)
         return [
-            Segment(id: "Selected", bytes: selected, color: .accentColor),
-            Segment(id: "Other found", bytes: found - selected, color: .accentColor.opacity(0.4)),
             Segment(id: "Other files", bytes: disk.used - found, color: .secondary.opacity(0.45)),
+            Segment(id: "Other found", bytes: found - selected, color: .accentColor.opacity(0.4)),
+            Segment(id: "Selected", bytes: selected, color: .accentColor),
             Segment(id: "Free", bytes: disk.free, color: .secondary.opacity(0.15)),
         ]
+    }
+
+    /// Where free space would start if the goal were exactly met, from the leading edge.
+    static func goalPosition(goal: Int64, total: Int64) -> Double? {
+        guard goal > 0, goal < total else { return nil }
+        return 1 - Double(goal) / Double(total)
     }
 
     var body: some View {
@@ -159,18 +170,31 @@ struct DiskBar: View {
                     }
                 }
             }
-            .frame(height: 10)
+            .frame(height: showsLegend ? 10 : 6)
             .clipShape(Capsule())
-            .accessibilityHidden(true)
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: 16) { ForEach(segments) { legend($0) } }
-                Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 4) {
-                    GridRow { ForEach(segments.prefix(2)) { legend($0) } }
-                    GridRow { ForEach(segments.suffix(2)) { legend($0) } }
+            .overlay {
+                GeometryReader { geometry in
+                    if let position = Self.goalPosition(goal: goal, total: disk.total) {
+                        Capsule().fill(.primary).frame(width: 2, height: geometry.size.height + 6)
+                            .offset(x: geometry.size.width * position - 1, y: -3)
+                    }
                 }
             }
-            .font(.caption).lineLimit(1)
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.25), value: selected)
+            .accessibilityHidden(true)
+            if showsLegend { legends }
         }
+    }
+
+    private var legends: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 16) { ForEach(segments) { legend($0) } }
+            Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 4) {
+                GridRow { ForEach(segments.prefix(2)) { legend($0) } }
+                GridRow { ForEach(segments.suffix(2)) { legend($0) } }
+            }
+        }
+        .font(.caption).lineLimit(1)
     }
 
     private func legend(_ segment: Segment) -> some View {

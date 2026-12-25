@@ -5,7 +5,7 @@ import AppKit
 /// table, and an inspector that explains each rating. Opened from the menu-bar panel.
 struct DetailWindowView: View {
     @EnvironmentObject var state: AppState
-    private static let overviewID = "overview"
+    @ObservedObject var model = WindowModel.shared
 
     enum ItemFilter: String, CaseIterable, Identifiable {
         case all = "All items", first = "Clean first", review = "Review", keep = "Keep for now", inUse = "In use"
@@ -22,24 +22,17 @@ struct DetailWindowView: View {
         }
     }
 
-    @State private var page: String? = overviewID
     @State private var selection = Set<ScanItem.ID>()
     @State private var sortOrder = [KeyPathComparator(\ScanItem.size, order: .reverse)]
     @State private var search = ""
-    @State private var filter = ItemFilter.all
-    @State private var showInspector = true
-    @State private var reviewing: ReviewRequest?
 
-    private struct ReviewRequest: Identifiable {
-        let id = UUID()
-        let categories: Set<String>
-    }
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    private var current: CategoryResult? { state.visibleResults.first { $0.id == page } }
+    private var current: CategoryResult? { state.visibleResults.first { $0.id == model.page } }
 
     private func rows(_ category: CategoryResult) -> [ScanItem] {
         category.items
-            .filter { filter.matches($0) && (search.isEmpty || $0.path.localizedCaseInsensitiveContains(search)) }
+            .filter { model.filter.matches($0) && (search.isEmpty || $0.path.localizedCaseInsensitiveContains(search)) }
             .sorted(using: sortOrder)
     }
 
@@ -48,27 +41,41 @@ struct DetailWindowView: View {
             sidebar
         } detail: {
             detail
+                .overlay(alignment: .bottom) { statusToast }
+                .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: state.statusMessage)
         }
-        // AppKit crashes in layout if the sidebar, table and inspector can't all fit (below ~840).
-        .frame(minWidth: 940, minHeight: 480)
+        // Room for the sidebar, table and details side by side.
+        .frame(minWidth: 960, minHeight: 480)
         .toolbar { toolbar }
-        .sheet(item: $reviewing) { request in
-            CleanReviewView(categoryIDs: request.categories) { reviewing = nil }
+        .sheet(item: $model.reviewing) { request in
+            CleanReviewView(categoryIDs: request.categories) { model.reviewing = nil }
                 .frame(width: 440)
         }
-        .onChange(of: page) { selection = []; filter = .all; search = "" }
+        .onChange(of: model.page) { selection = []; model.filter = .all; search = "" }
     }
 
-    private func review(_ categories: Set<String>) { reviewing = ReviewRequest(categories: categories) }
+    /// Floats over the content, so long errors aren't cut off in the toolbar.
+    @ViewBuilder private var statusToast: some View {
+        if let message = state.statusMessage {
+            Text(message).font(.callout).multilineTextAlignment(.center)
+                .padding(.horizontal, 14).padding(.vertical, 8)
+                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 10))
+                .shadow(radius: 6, y: 2)
+                .padding(16)
+                .transition(.opacity)
+        }
+    }
 
     // MARK: Sidebar
 
     private var sidebar: some View {
-        List(selection: $page) {
-            Label("Overview", systemImage: "gauge.with.dots.needle.33percent").tag(Self.overviewID)
-            if !state.visibleResults.isEmpty {
-                Section("Categories") {
-                    ForEach(state.visibleResults) { sidebarRow($0).tag($0.id) }
+        List(selection: $model.page) {
+            Label("Overview", systemImage: "gauge.with.dots.needle.33percent").tag(WindowModel.overviewID)
+            // Grouped as on Overview, so "Check first" is said once and not on every row.
+            ForEach(CleanCost.allCases, id: \.self) { cost in
+                let group = state.visibleResults.filter { $0.definition.cleanCost == cost }
+                if !group.isEmpty {
+                    Section(cost.title) { ForEach(group) { sidebarRow($0).tag($0.id) } }
                 }
             }
         }
@@ -83,14 +90,9 @@ struct DetailWindowView: View {
                 result: r,
                 size: 22,
                 actionOnHover: !r.definition.isCommandBased,
-                onRequestCleanup: { review([$0.id]) }
+                onRequestCleanup: { model.review([$0.id]) }
             )
             Text(r.definition.title).lineLimit(1)
-            if r.definition.safety == .caution {
-                Image(systemName: "exclamationmark.triangle.fill")
-                    .font(.system(size: 8)).foregroundStyle(.orange)
-                    .accessibilityLabel("Check first")
-            }
             Spacer(minLength: 4)
             Text(r.sizeText).font(.caption).foregroundStyle(.secondary).monospacedDigit()
         }
@@ -115,32 +117,37 @@ struct DetailWindowView: View {
         } else if let category = current {
             categoryPage(category)
         } else {
-            OverviewView(onOpen: { page = $0 }, onReview: review)
+            OverviewView(onOpen: { model.page = $0 }, onReview: model.review)
         }
     }
 
     private func categoryPage(_ category: CategoryResult) -> some View {
         let rows = rows(category)
-        return VStack(spacing: 0) {
-            FclonesSuggestionBanner()
-            if let report = state.lastClean {
-                CleanReportView(report: report) { state.lastClean = nil }.padding(10)
-            }
-            table(category, rows: rows)
-                .overlay {
-                    if rows.isEmpty && !category.items.isEmpty {
-                        ContentUnavailableView("No matching items", systemImage: "line.3.horizontal.decrease.circle",
-                                               description: Text("Change the filter or search."))
-                    }
+        // Not `.inspector`: AppKit throws in layout when a rescan replaces a page that has one.
+        return HStack(spacing: 0) {
+            VStack(spacing: 0) {
+                FclonesSuggestionBanner()
+                if let report = state.lastClean {
+                    CleanReportView(report: report) { state.lastClean = nil }.padding(10)
                 }
+                table(category, rows: rows)
+                    .overlay {
+                        if rows.isEmpty && !category.items.isEmpty {
+                            ContentUnavailableView("No matching items", systemImage: "line.3.horizontal.decrease.circle",
+                                                   description: Text("Change the filter or search."))
+                        }
+                    }
+            }
+            .frame(minWidth: 480)   // all four columns, so Size is never pushed out of view
+            if model.showInspector {
+                Divider()
+                inspector(category, rows: rows).frame(width: 240)
+            }
         }
         .navigationTitle(category.definition.title)
         .navigationSubtitle(rows.count == category.count
                             ? "\(category.countText) · \(category.sizeText)"
                             : "\(rows.count.formatted()) of \(category.countText)")
-        .inspector(isPresented: $showInspector) {
-            inspector(category, rows: rows).inspectorColumnWidth(min: 200, ideal: 240, max: 260)
-        }
     }
 
     private func table(_ cat: CategoryResult, rows: [ScanItem]) -> some View {
@@ -153,18 +160,18 @@ struct DetailWindowView: View {
                 }
                 .help(item.path)
             }
-            .width(min: 150, ideal: 280)
+            .width(min: 150, ideal: 170)
             TableColumn("Rating", value: \.ratingOrder) { RatingBadge(advice: $0.advice) }
-                .width(min: 90, ideal: 110)
+                .width(min: 90, ideal: 95)
             TableColumn("Modified", value: \.sortableModified) { item in
                 Text(item.modified.map(Format.relativeDate) ?? "—").foregroundStyle(.secondary)
             }
-            .width(min: 80, ideal: 95)
+            .width(min: 80, ideal: 85)
             TableColumn("Size", value: \.size) { item in
                 Text(cat.definition.isCommandBased ? cat.sizeText : Format.bytes(item.size)).monospacedDigit()
                     .frame(maxWidth: .infinity, alignment: .trailing)
             }
-            .width(min: 70, ideal: 85)
+            .width(min: 70, ideal: 75)
         }
         .contextMenu(forSelectionType: ScanItem.ID.self) { ids in
             rowMenu(ids, in: cat)
@@ -250,45 +257,54 @@ struct DetailWindowView: View {
 
     @ToolbarContentBuilder private var toolbar: some ToolbarContent {
         ToolbarItemGroup(placement: .primaryAction) {
-            if let message = state.statusMessage {
-                Text(message).font(.callout).foregroundStyle(.secondary).lineLimit(1)
-            }
             Button { state.scan() } label: {
                 Label(state.isScanning ? "Scanning…" : "Scan Again", systemImage: "arrow.clockwise")
             }
-            .keyboardShortcut("r")
             .help("Scan again (⌘R)")
             .disabled(state.isScanning || state.isCleaning || state.isArchiving)
 
             if let category = current {
-                Picker("Filter", selection: $filter) {
+                Button { model.review([category.id]) } label: {
+                    Label(category.separateCleanupButtonTitle(useTrash: state.useTrash) + "…",
+                          systemImage: category.definition.actionLabel.icon)
+                }
+                .help(category.definition.actionLabel.text + "…")
+                .disabled(state.isCleaning || state.isScanning || state.isArchiving)
+            }
+        }
+        if current != nil {
+            toolbarGap
+            ToolbarItem(placement: .primaryAction) {
+                Button { model.showInspector.toggle() } label: {
+                    Label("Inspector", systemImage: "sidebar.trailing")
+                }
+                .help(model.showInspector ? "Hide details (⌥⌘I)" : "Show details (⌥⌘I)")
+            }
+            toolbarGap
+            ToolbarItem(placement: .primaryAction) {
+                Picker("Filter", selection: $model.filter) {
                     ForEach(ItemFilter.allCases) { Text($0.rawValue).tag($0) }
                 }
                 .pickerStyle(.menu)
                 .help("Show items by rating")
-                Button { review([category.id]) } label: {
-                    Label(category.separateCleanupButtonTitle(useTrash: state.useTrash) + "…",
-                          systemImage: category.definition.actionLabel.icon)
-                }
-                .help(category.definition.actionLabel.text)
-                .disabled(state.isCleaning || state.isScanning || state.isArchiving)
-                Button { showInspector.toggle() } label: {
-                    Label("Inspector", systemImage: "sidebar.trailing")
-                }
-                .help("Show or hide details")
             }
-        }
-        if current != nil {
             ToolbarItem(placement: .primaryAction) {
-                SearchField(text: $search).frame(minWidth: 120, idealWidth: 200, maxWidth: 200)
+                SearchField(text: $search) { model.searchField = $0 }
+                    .frame(minWidth: 120, idealWidth: 200, maxWidth: 200)
             }
         }
+    }
+
+    /// macOS 26 and later join neighboring items into one capsule unless they're spaced.
+    @ToolbarContentBuilder private var toolbarGap: some ToolbarContent {
+        if #available(macOS 26.0, *) { ToolbarSpacer(.fixed, placement: .primaryAction) }
     }
 }
 
 /// `.searchable` misses the ✕ button when the field isn't focused, leaving the list filtered.
 private struct SearchField: NSViewRepresentable {
     @Binding var text: String
+    let onCreate: (NSSearchField) -> Void
 
     func makeNSView(context: Context) -> NSSearchField {
         let field = NSSearchField()
@@ -296,6 +312,7 @@ private struct SearchField: NSViewRepresentable {
         field.sendsSearchStringImmediately = true
         field.target = context.coordinator
         field.action = #selector(Coordinator.changed)
+        onCreate(field)
         return field
     }
 

@@ -51,7 +51,11 @@ struct CleanReviewView: View {
                 HStack(spacing: 4) {
                     Text(target.definition.action.commandDisplay.map { "Runs \($0)" } ?? target.countText)
                     if target.inUseCount > 0 {
-                        Label("\(target.inUseCount) in use", systemImage: "bolt.fill").foregroundStyle(.orange)
+                        // Orange text is 2.3:1 on light backgrounds, so only the symbol is orange.
+                        Label { Text("\(target.inUseCount) in use") } icon: {
+                            Image(systemName: "bolt.fill").foregroundStyle(.orange)
+                        }
+                        .foregroundStyle(.primary)
                     }
                 }
                 .font(.caption).foregroundStyle(.secondary).lineLimit(1)
@@ -97,11 +101,15 @@ struct CleanReportView: View {
     let report: CleanReport
     let onDone: () -> Void
 
+    private var icon: (name: String, color: Color) {
+        if !report.skipped.isEmpty { return ("exclamationmark.circle.fill", .orange) }
+        return report.didWork ? ("checkmark.circle.fill", .green) : ("info.circle.fill", .secondary)
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 10) {
-                Image(systemName: report.skipped.isEmpty ? "checkmark.circle.fill" : "exclamationmark.circle.fill")
-                    .font(.title2).foregroundStyle(report.skipped.isEmpty ? .green : .orange)
+                Image(systemName: icon.name).font(.title2).foregroundStyle(icon.color)
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(report.headline).font(.headline)

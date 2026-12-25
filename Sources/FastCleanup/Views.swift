@@ -3,7 +3,6 @@ import AppKit
 
 struct RootView: View {
     @EnvironmentObject var state: AppState
-    @State private var showSettings = false
     @State private var expanded: Set<String> = []
     @State private var reviewing: Set<String>?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -20,13 +19,9 @@ struct RootView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            if showSettings {
-                SettingsView(showSettings: $showSettings)
-            } else {
-                content
-                Divider()
-                FooterView(showSettings: $showSettings)
-            }
+            content
+            Divider()
+            FooterView()
         }
         .frame(width: panelWidth, height: panelHeight)
         .background(.background)
@@ -125,6 +120,9 @@ struct PanelHeader: View {
                 FreeSpaceText()
                 GoalLine()
             }
+            DiskBar(disk: state.disk, selected: state.selectedSize, found: state.reclaimable,
+                    goal: state.freeSpaceGoal, showsLegend: false)
+                .help("Selected space is beside free space. The mark is your goal.")
             if state.isScanning {
                 HStack(spacing: 8) {
                     ProgressView(value: state.progress.fraction)
@@ -239,6 +237,7 @@ struct HoverCategoryActionIcon: View {
     var onRequestCleanup: ((CategoryResult) -> Void)?
     @State private var isHovered = false
     @State private var isConfirmingCleanup = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var definition: CategoryDefinition { result.definition }
     private var showsAction: Bool {
@@ -279,7 +278,7 @@ struct HoverCategoryActionIcon: View {
         .frame(width: size, height: size)
         .contentShape(Rectangle())
         .onHover { isHovered = actionOnHover && $0 }
-        .animation(.easeOut(duration: 0.12), value: isHovered)
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: isHovered)
         .help(showsAction
               ? result.separateCleanupButtonTitle(useTrash: state.useTrash)
               : definition.title)
@@ -338,14 +337,7 @@ struct CategoryRow: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 10) {
-                Button(action: onToggleSelect) {
-                    Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
-                        .font(.system(size: 18))
-                        .foregroundStyle(isSelected ? def.tint : Color.secondary.opacity(0.5))
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Select \(def.title)")
-                .accessibilityAddTraits(isSelected ? .isSelected : [])
+                SelectionToggle(result: result)
 
                 HoverCategoryActionIcon(
                     result: result,
@@ -360,7 +352,7 @@ struct CategoryRow: View {
                             Text(def.title).lineLimit(1)
                             if def.safety == .caution {
                                 Image(systemName: "exclamationmark.triangle.fill")
-                                    .font(.system(size: 9)).foregroundStyle(.orange)
+                                    .font(.system(size: 10)).foregroundStyle(.orange)
                                     .accessibilityLabel("Check first")
                             }
                         }
@@ -377,6 +369,7 @@ struct CategoryRow: View {
                     Button(action: onRequestCleanCategory) {
                         Image(systemName: "play.circle.fill").font(.system(size: 18))
                             .foregroundStyle(def.tint)
+                            .frame(width: 24, height: 24).contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                     .disabled(state.isCleaning || state.isScanning)
@@ -409,7 +402,7 @@ struct CategoryRow: View {
                                 Text(item.name).font(.caption2).lineLimit(1).truncationMode(.middle)
                                 // Where it lives — disambiguates many same-named items (node_modules, dist…).
                                 Text(Format.locationPath(item.url))
-                                    .font(.system(size: 9)).foregroundStyle(.tertiary)
+                                    .font(.caption2).foregroundStyle(.secondary)
                                     .lineLimit(1).truncationMode(.head)
                             }
                             Spacer(minLength: 8)
@@ -421,11 +414,12 @@ struct CategoryRow: View {
                             if !def.isCommandBased {
                                 Button { state.trashItem(item, inCategory: def.id) } label: {
                                     Image(systemName: "trash").font(.system(size: 11))
+                                        .frame(width: 20, height: 20).contentShape(Rectangle())
                                 }
                                 .buttonStyle(.plain).foregroundStyle(.red)
                                 .opacity(hoveredItem == item.id ? 1 : 0)
                                 .help("Move to Trash")
-                                .frame(width: 16)
+                                .accessibilityHidden(true)     // offered as a row action below
                             }
                         }
                         .padding(.vertical, 4).padding(.leading, 44).padding(.trailing, 12)
@@ -437,6 +431,13 @@ struct CategoryRow: View {
                         }
                         .onTapGesture(count: 2) { FileActions.reveal(item.url) }
                         .contextMenu { itemMenu(item) }
+                        .accessibilityElement(children: .combine)
+                        .accessibilityAction(named: "Reveal in Finder") { FileActions.reveal(item.url) }
+                        .accessibilityActions {
+                            if !def.isCommandBased {
+                                Button("Move to Trash") { state.trashItem(item, inCategory: def.id) }
+                            }
+                        }
                     }
                     if result.count > 8 {
                         Text("+ \(result.count - 8) more").font(.caption2).foregroundStyle(.secondary)
@@ -451,15 +452,16 @@ struct CategoryRow: View {
 
 struct FooterView: View {
     @EnvironmentObject var state: AppState
-    @Binding var showSettings: Bool
+    @Environment(\.openSettings) private var openSettings
 
     var body: some View {
         HStack(spacing: 12) {
             Button("Open FastCleanup") { ResultsWindowController.shared.show(state: state) }
                 .keyboardShortcut("o")
+                .foregroundStyle(.primary)
             Spacer()
             if let message = state.statusMessage {
-                Text(message).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                Text(message).font(.caption).foregroundStyle(.secondary).lineLimit(1).help(message)
             }
             Button { state.scan() } label: { Image(systemName: "arrow.clockwise") }
                 .keyboardShortcut("r")
@@ -468,7 +470,10 @@ struct FooterView: View {
                 .accessibilityLabel("Scan again")
             Menu {
                 Button("Archive Inactive Projects…") { ProjectArchiveWindowController.shared.show(state: state) }
-                Button("Settings…") { showSettings = true }.keyboardShortcut(",")
+                Button("Settings…") {
+                    openSettings()
+                    NSApp.activate(ignoringOtherApps: true)
+                }.keyboardShortcut(",")
                 Divider()
                 Button("Quit FastCleanup") { NSApplication.shared.terminate(nil) }.keyboardShortcut("q")
             } label: {
@@ -492,7 +497,7 @@ struct FclonesSuggestionBanner: View {
                 Image(systemName: "wand.and.stars").foregroundStyle(.tint)
                 VStack(alignment: .leading, spacing: 1) {
                     Text("Shrink node_modules without deleting")
-                        .font(.system(size: 12, weight: .medium))
+                        .font(.callout.weight(.medium))
                     Text("Install fclones to dedupe identical files via APFS clones.")
                         .font(.caption2).foregroundStyle(.secondary).lineLimit(2)
                 }
@@ -559,36 +564,25 @@ enum FileActions {
 
 struct SettingsView: View {
     @EnvironmentObject var state: AppState
-    @Binding var showSettings: Bool
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            HStack {
-                Text("Settings").font(.headline)
-                Spacer()
-                Button("Done") { showSettings = false }.keyboardShortcut(.cancelAction)
-            }
-            Toggle(isOn: $state.useTrash) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Move to Trash").font(.system(size: 13, weight: .medium))
-                    Text("Recommended — items can be recovered. Turn off to delete permanently.")
-                        .font(.caption2).foregroundStyle(.secondary)
+        Form {
+            Section {
+                Toggle(isOn: $state.useTrash) {
+                    Text("Move to Trash")
+                    Text("You can recover items until you empty the Trash. If you turn this off, items are deleted permanently until you quit FastCleanup.")
                 }
-            }
-            Stepper(value: $state.freeSpaceGoalGiB, in: 10...200, step: 10) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Free-space goal: \(state.freeSpaceGoalGiB) GiB")
-                        .font(.system(size: 13, weight: .medium))
-                    Text("Current gap: \(Format.bytes(state.freeSpaceGap))")
-                        .font(.caption2).foregroundStyle(.secondary)
+                Stepper(value: $state.freeSpaceGoalGiB, in: 10...200, step: 10) {
+                    Text("Free-space goal: \(Format.bytes(state.freeSpaceGoal))").monospacedDigit()
+                    Text(state.freeSpaceGap > 0 ? "\(Format.bytes(state.freeSpaceGap)) to go" : "Goal met")
                 }
-            }
-            Divider()
-            HStack {
-                Text("FastCleanup \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "development build")").font(.caption).foregroundStyle(.secondary)
-                Spacer()
-                Button("Quit", role: .destructive) { NSApplication.shared.terminate(nil) }.controlSize(.small)
+            } footer: {
+                Text("FastCleanup \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "development build")")
+                    .foregroundStyle(.secondary)
             }
         }
-        .padding(16).frame(maxHeight: .infinity, alignment: .top)
+        .formStyle(.grouped)
+        .frame(width: 440)
+        .fixedSize(horizontal: false, vertical: true)
     }
 }
