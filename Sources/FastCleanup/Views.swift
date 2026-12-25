@@ -3,8 +3,9 @@ import AppKit
 
 struct RootView: View {
     @EnvironmentObject var state: AppState
-    @State private var showSettings = false
     @State private var expanded: Set<String> = []
+    @State private var reviewing: Set<String>?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     // User-resizable panel size, persisted across launches. MenuBarExtra windows
     // aren't natively resizable, so we drive the frame from storage and resize it
@@ -18,16 +19,13 @@ struct RootView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            HeaderView(showSettings: $showSettings)
+            content
             Divider()
-            if showSettings {
-                SettingsView(showSettings: $showSettings)
-            } else {
-                content
-            }
+            FooterView()
         }
         .frame(width: panelWidth, height: panelHeight)
         .background(.background)
+        .overlay { reviewOverlay }
         .overlay(alignment: .bottomTrailing) { resizeGrip }
     }
 
@@ -37,16 +35,19 @@ struct RootView: View {
         } else if state.results.isEmpty {
             EmptyStateView().frame(maxHeight: .infinity)
         } else {
+            PanelHeader(onClean: { reviewing = state.selected })
+            Divider()
             ScrollView {
-                VStack(spacing: 14) {
-                    OverviewCard()
-                    CategoryListCard(expanded: $expanded)
+                VStack(spacing: 10) {
+                    if let report = state.lastClean {
+                        CleanReportView(report: report) { state.lastClean = nil }
+                    }
+                    CategoryList(expanded: $expanded, onReview: { reviewing = [$0] })
                 }
-                .padding(14)
+                .padding(8)
             }
             .frame(maxHeight: .infinity)
             FclonesSuggestionBanner()
-            FooterView()
         }
     }
 
@@ -66,6 +67,23 @@ struct RootView: View {
                     .onEnded { _ in resizeBase = nil }
             )
             .help("Drag to resize")
+    }
+
+    // In the panel itself: a menu-bar panel closes when another window takes focus.
+    private var reviewOverlay: some View {
+        ZStack {
+            if let reviewing {
+                Color.black.opacity(0.22)
+                    .onTapGesture { self.reviewing = nil }
+                    .accessibilityHidden(true)
+                CleanReviewView(categoryIDs: reviewing) { self.reviewing = nil }
+                    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14))
+                    .shadow(radius: 20, y: 6)
+                    .padding(16)
+                    .accessibilityAddTraits(.isModal)
+            }
+        }
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.15), value: reviewing)
     }
 }
 
@@ -91,97 +109,179 @@ struct ResizeGrip: View {
     }
 }
 
-struct HeaderView: View {
+/// Free space, the goal, and the one main action.
+struct PanelHeader: View {
     @EnvironmentObject var state: AppState
-    @Binding var showSettings: Bool
-    var body: some View {
-        HStack(spacing: 10) {
-            Image(systemName: "sparkles").font(.system(size: 16, weight: .semibold)).foregroundStyle(.tint)
-            VStack(alignment: .leading, spacing: 1) {
-                Text("FastCleanup").font(.headline)
-                Text(state.lastScan == nil ? "Ready to scan"
-                     : "Scanned \(Format.relativeDate(state.lastScan))")
-                    .font(.caption).foregroundStyle(.secondary)
-            }
-            Spacer()
-            Button {
-                ResultsWindowController.shared.show(state: state)
-            } label: {
-                Image(systemName: "macwindow")
-            }.buttonStyle(.borderless).help("Open results in a window")
-            Button { showSettings.toggle() } label: {
-                Image(systemName: showSettings ? "xmark" : "gearshape")
-            }.buttonStyle(.borderless).help("Settings")
-        }
-        .padding(.horizontal, 14).padding(.vertical, 10)
-    }
-}
+    let onClean: () -> Void
 
-struct DiskGauge: View {
-    let disk: DiskSpace
-    private var color: Color {
-        switch disk.usedFraction { case ..<0.75: return .green; case ..<0.9: return .orange; default: return .red }
-    }
     var body: some View {
-        ZStack {
-            Circle().stroke(Color.secondary.opacity(0.15), lineWidth: 10)
-            Circle().trim(from: 0, to: disk.usedFraction)
-                .stroke(color, style: StrokeStyle(lineWidth: 10, lineCap: .round))
-                .rotationEffect(.degrees(-90))
-            VStack(spacing: 0) {
-                Text(Format.bytes(disk.free)).font(.system(size: 14, weight: .bold))
-                Text("free").font(.caption2).foregroundStyle(.secondary)
+        VStack(alignment: .leading, spacing: 10) {
+            VStack(alignment: .leading, spacing: 2) {
+                FreeSpaceText()
+                GoalLine()
             }
-        }
-        .frame(width: 92, height: 92)
-        .animation(.easeOut(duration: 0.5), value: disk.usedFraction)
-    }
-}
-
-struct OverviewCard: View {
-    @EnvironmentObject var state: AppState
-    var body: some View {
-        VStack(spacing: 14) {
-            HStack(spacing: 16) {
-                DiskGauge(disk: state.disk)
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("RECLAIMABLE").font(.caption2).foregroundStyle(.secondary)
-                    Text(Format.bytes(state.reclaimable))
-                        .font(.system(size: 26, weight: .bold, design: .rounded)).foregroundStyle(.tint)
-                    HStack(spacing: 4) {
-                        Image(systemName: "internaldrive")
-                        Text("\(Format.bytes(state.disk.used)) of \(Format.bytes(state.disk.total)) used")
-                    }.font(.caption).foregroundStyle(.secondary)
+            DiskBar(disk: state.disk, selected: state.selectedSize, found: state.reclaimable,
+                    goal: state.freeSpaceGoal, showsLegend: false)
+                .help("Selected space is beside free space. The mark is your goal.")
+            if state.isScanning {
+                HStack(spacing: 8) {
+                    ProgressView(value: state.progress.fraction)
+                        .accessibilityLabel("Scanning")
+                    Button("Cancel") { state.cancelScan() }.controlSize(.small)
                 }
-                Spacer()
-            }
-            if !state.nonEmptyResults.isEmpty {
-                UsageDonut(results: state.nonEmptyResults).frame(height: 160)
+            } else {
+                Button(action: onClean) {
+                    Group {
+                        if state.isCleaning { Text("Cleaning…") }
+                        else if state.selected.isEmpty { Text("Select something to clean") }
+                        else { Text("Clean \(Format.bytes(state.selectedSize))…").monospacedDigit() }
+                    }
+                    .frame(maxWidth: .infinity)
+                }
+                .keyboardShortcut(.defaultAction)
+                .buttonStyle(.borderedProminent)
+                .controlSize(.large)
+                .disabled(!state.canCleanSelection)
             }
         }
         .padding(14)
-        .background(RoundedRectangle(cornerRadius: 14).fill(.quaternary.opacity(0.4)))
     }
 }
 
-struct CategoryListCard: View {
+struct CategoryList: View {
     @EnvironmentObject var state: AppState
     @Binding var expanded: Set<String>
+    let onReview: (String) -> Void
+
     var body: some View {
-        let rows = state.visibleResults
-        VStack(spacing: 0) {
-            ForEach(Array(rows.enumerated()), id: \.element.id) { idx, r in
+        LazyVStack(spacing: 0) {
+            ForEach(state.visibleResults) { r in
                 CategoryRow(result: r,
                             isSelected: state.selected.contains(r.id),
                             isExpanded: expanded.contains(r.id),
                             onToggleSelect: { state.toggle(r.id) },
-                            onToggleExpand: {
-                                if expanded.contains(r.id) { expanded.remove(r.id) } else { expanded.insert(r.id) }
-                            })
-                if idx < rows.count - 1 { Divider().padding(.leading, 44) }
+                            onToggleExpand: { expanded.formSymmetricDifference([r.id]) },
+                            onRequestCleanCategory: { onReview(r.id) })
             }
         }
-        .background(RoundedRectangle(cornerRadius: 14).fill(.quaternary.opacity(0.4)))
+    }
+}
+
+private struct CategoryCleanupTriggerButton: View {
+    @EnvironmentObject private var state: AppState
+    let result: CategoryResult
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Label(
+                result.separateCleanupButtonTitle(useTrash: state.useTrash),
+                systemImage: result.definition.actionLabel.icon
+            )
+        }
+        .disabled(state.isCleaning || state.isScanning)
+    }
+}
+
+private struct CategoryCleanupConfirmationModifier: ViewModifier {
+    @EnvironmentObject private var state: AppState
+    let result: CategoryResult
+    @Binding var isPresented: Bool
+
+    func body(content: Content) -> some View {
+        content
+        .confirmationDialog(
+            "\(result.separateCleanupButtonTitle(useTrash: state.useTrash)): \(result.definition.title)?",
+            isPresented: $isPresented,
+            titleVisibility: .visible
+        ) {
+            Button(
+                result.separateCleanupActionTitle(useTrash: state.useTrash),
+                role: .destructive
+            ) {
+                state.cleanCategory(result.id)
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text(result.separateCleanupConfirmationMessage(useTrash: state.useTrash))
+        }
+    }
+}
+
+extension View {
+    fileprivate func categoryCleanupConfirmation(
+        result: CategoryResult,
+        isPresented: Binding<Bool>
+    ) -> some View {
+        modifier(CategoryCleanupConfirmationModifier(result: result, isPresented: isPresented))
+    }
+}
+
+enum CategoryActionIconPresentation {
+    static func showsAction(actionOnHover: Bool, isHovered: Bool, isConfirming: Bool) -> Bool {
+        actionOnHover && (isHovered || isConfirming)
+    }
+
+    static func usesExternalConfirmation(hasExternalHandler: Bool) -> Bool {
+        hasExternalHandler
+    }
+}
+
+/// Shows the category glyph at rest and turns it into the category-only action
+/// when the pointer hovers over the icon.
+struct HoverCategoryActionIcon: View {
+    @EnvironmentObject private var state: AppState
+    let result: CategoryResult
+    var size: CGFloat = 28
+    var actionOnHover = true
+    var onRequestCleanup: ((CategoryResult) -> Void)?
+    @State private var isHovered = false
+    @State private var isConfirmingCleanup = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private var definition: CategoryDefinition { result.definition }
+    private var showsAction: Bool {
+        CategoryActionIconPresentation.showsAction(
+            actionOnHover: actionOnHover,
+            isHovered: isHovered,
+            isConfirming: isConfirmingCleanup
+        )
+    }
+
+    var body: some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: max(5, size / 4))
+                .fill(definition.tint.opacity(showsAction ? 0.28 : 0.18))
+
+            Image(systemName: definition.systemImage)
+                .font(.system(size: size * 0.46, weight: .semibold))
+                .foregroundStyle(definition.tint)
+                .opacity(showsAction ? 0 : 1)
+
+            CategoryCleanupTriggerButton(result: result) {
+                if CategoryActionIconPresentation.usesExternalConfirmation(
+                    hasExternalHandler: onRequestCleanup != nil
+                ), let onRequestCleanup {
+                    onRequestCleanup(result)
+                } else {
+                    isConfirmingCleanup = true
+                }
+            }
+                .labelStyle(.iconOnly)
+                .font(.system(size: size * 0.52, weight: .semibold))
+                .foregroundStyle(definition.tint)
+                .buttonStyle(.plain)
+                .opacity(showsAction ? 1 : 0)
+                .allowsHitTesting(showsAction)
+        }
+        .categoryCleanupConfirmation(result: result, isPresented: $isConfirmingCleanup)
+        .frame(width: size, height: size)
+        .contentShape(Rectangle())
+        .onHover { isHovered = actionOnHover && $0 }
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: isHovered)
+        .help(showsAction
+              ? result.separateCleanupButtonTitle(useTrash: state.useTrash)
+              : definition.title)
     }
 }
 
@@ -192,6 +292,7 @@ struct CategoryRow: View {
     let isExpanded: Bool
     let onToggleSelect: () -> Void
     let onToggleExpand: () -> Void
+    let onRequestCleanCategory: () -> Void
     @State private var hoveredItem: ScanItem.ID?
     private var def: CategoryDefinition { result.definition }
     private var revealURL: URL? { result.topItems.first?.url ?? def.roots.first }
@@ -228,7 +329,7 @@ struct CategoryRow: View {
             Label("Copy Size", systemImage: "number")
         }
         Divider()
-        Button(role: .destructive) { state.cleanCategory(def.id) } label: {
+        Button(role: .destructive) { onRequestCleanCategory() } label: {
             Label(def.actionLabel.text, systemImage: def.actionLabel.icon)
         }
     }
@@ -236,42 +337,44 @@ struct CategoryRow: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 10) {
-                Button(action: onToggleSelect) {
-                    Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
-                        .font(.system(size: 18))
-                        .foregroundStyle(isSelected ? def.tint : Color.secondary.opacity(0.5))
-                }.buttonStyle(.plain)
+                SelectionToggle(result: result)
 
-                ZStack {
-                    RoundedRectangle(cornerRadius: 7).fill(def.tint.opacity(0.18)).frame(width: 28, height: 28)
-                    Image(systemName: def.systemImage).font(.system(size: 13, weight: .semibold)).foregroundStyle(def.tint)
-                }
+                HoverCategoryActionIcon(
+                    result: result,
+                    size: 24,
+                    actionOnHover: !def.isCommandBased,
+                    onRequestCleanup: { _ in onRequestCleanCategory() }
+                )
 
-                VStack(alignment: .leading, spacing: 1) {
-                    HStack(spacing: 5) {
-                        Text(def.title).font(.system(size: 13, weight: .semibold))
-                        if def.safety == .caution {
-                            Image(systemName: "exclamationmark.triangle.fill").font(.system(size: 9)).foregroundStyle(.orange)
+                HStack(spacing: 10) {
+                    VStack(alignment: .leading, spacing: 1) {
+                        HStack(spacing: 5) {
+                            Text(def.title).lineLimit(1)
+                            if def.safety == .caution {
+                                Image(systemName: "exclamationmark.triangle.fill")
+                                    .font(.system(size: 10)).foregroundStyle(.orange)
+                                    .accessibilityLabel("Check first")
+                            }
                         }
+                        Text(result.detailText).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                     }
-                    // Unmeasured command categories have no item count to report.
-                    Text(result.count == 0 ? def.subtitle
-                         : "\(result.count) item\(result.count == 1 ? "" : "s") · \(def.subtitle)")
-                        .font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+                    Spacer(minLength: 8)
+                    Text(result.sizeText).monospacedDigit()
+                        .foregroundStyle(result.totalSize == 0 ? .secondary : .primary)
                 }
-                Spacer()
-                // "0 B" would imply "nothing to reclaim"; these just aren't measurable up front.
-                Text(result.totalSize == 0 && def.isCommandBased ? "—" : Format.bytes(result.totalSize))
-                    .font(.system(size: 13, weight: .semibold, design: .rounded))
-                    .foregroundStyle(result.totalSize == 0 && def.isCommandBased ? .secondary : .primary)
+                .help(def.subtitle)
+                .contentShape(Rectangle())
+                .onTapGesture(perform: onToggleSelect)
                 if def.isCommandBased {
-                    Button { state.cleanCategory(def.id) } label: {
+                    Button(action: onRequestCleanCategory) {
                         Image(systemName: "play.circle.fill").font(.system(size: 18))
                             .foregroundStyle(def.tint)
+                            .frame(width: 24, height: 24).contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
-                    .disabled(state.isCleaning)
+                    .disabled(state.isCleaning || state.isScanning)
                     .help(def.actionLabel.text)
+                    .accessibilityLabel(def.actionLabel.text)
                 }
                 // Nothing to disclose when the category has no measured items.
                 Button(action: onToggleExpand) {
@@ -283,12 +386,11 @@ struct CategoryRow: View {
                 }
                 .buttonStyle(.plain)
                 .help(isExpanded ? "Hide items" : "Show items")
+                .accessibilityLabel(isExpanded ? "Hide items" : "Show items")
                 .opacity(result.items.isEmpty ? 0 : 1)
                 .disabled(result.items.isEmpty)
             }
-            .padding(.horizontal, 12).padding(.vertical, 9)
-            .contentShape(Rectangle())
-            .onTapGesture(perform: onToggleSelect)
+            .padding(.horizontal, 6).padding(.vertical, 5)
             .contextMenu { categoryMenu }
 
             if isExpanded {
@@ -300,19 +402,24 @@ struct CategoryRow: View {
                                 Text(item.name).font(.caption2).lineLimit(1).truncationMode(.middle)
                                 // Where it lives — disambiguates many same-named items (node_modules, dist…).
                                 Text(Format.locationPath(item.url))
-                                    .font(.system(size: 9)).foregroundStyle(.tertiary)
+                                    .font(.caption2).foregroundStyle(.secondary)
                                     .lineLimit(1).truncationMode(.head)
                             }
                             Spacer(minLength: 8)
+                            if item.advice != nil {
+                                RatingBadge(advice: item.advice).font(.caption2).foregroundStyle(.secondary)
+                            }
                             Text(Format.bytes(item.size)).font(.caption2).foregroundStyle(.secondary)
+                                .monospacedDigit()
                             if !def.isCommandBased {
                                 Button { state.trashItem(item, inCategory: def.id) } label: {
                                     Image(systemName: "trash").font(.system(size: 11))
+                                        .frame(width: 20, height: 20).contentShape(Rectangle())
                                 }
                                 .buttonStyle(.plain).foregroundStyle(.red)
                                 .opacity(hoveredItem == item.id ? 1 : 0)
                                 .help("Move to Trash")
-                                .frame(width: 16)
+                                .accessibilityHidden(true)     // offered as a row action below
                             }
                         }
                         .padding(.vertical, 4).padding(.leading, 44).padding(.trailing, 12)
@@ -324,6 +431,13 @@ struct CategoryRow: View {
                         }
                         .onTapGesture(count: 2) { FileActions.reveal(item.url) }
                         .contextMenu { itemMenu(item) }
+                        .accessibilityElement(children: .combine)
+                        .accessibilityAction(named: "Reveal in Finder") { FileActions.reveal(item.url) }
+                        .accessibilityActions {
+                            if !def.isCommandBased {
+                                Button("Move to Trash") { state.trashItem(item, inCategory: def.id) }
+                            }
+                        }
                     }
                     if result.count > 8 {
                         Text("+ \(result.count - 8) more").font(.caption2).foregroundStyle(.secondary)
@@ -338,36 +452,38 @@ struct CategoryRow: View {
 
 struct FooterView: View {
     @EnvironmentObject var state: AppState
-    @State private var confirming = false
+    @Environment(\.openSettings) private var openSettings
+
     var body: some View {
-        VStack(spacing: 0) {
-            Divider()
-            HStack(spacing: 10) {
-                Button { state.scan() } label: {
-                    Label(state.isScanning ? "Scanning…" : "Rescan", systemImage: "arrow.clockwise")
-                }.disabled(state.isScanning || state.isCleaning)
-                Spacer()
-                if let msg = state.statusMessage {
-                    Text(msg).font(.caption).foregroundStyle(.green)
-                }
-                Button { confirming = true } label: {
-                    if state.isCleaning { Label("Cleaning…", systemImage: "hourglass") }
-                    else { Text("Clean \(Format.bytes(state.selectedSize))") }
-                }
-                .keyboardShortcut(.defaultAction)
-                .buttonStyle(.borderedProminent)
-                .disabled(state.selected.isEmpty || state.isCleaning || state.isScanning)
-                .confirmationDialog(
-                    "Clean \(Format.bytes(state.selectedSize)) across \(state.selectedCount) items?",
-                    isPresented: $confirming, titleVisibility: .visible) {
-                    Button("Clean Now", role: .destructive) { state.cleanSelected() }
-                    Button("Cancel", role: .cancel) {}
-                } message: {
-                    Text(state.cleanSummary)
-                }
+        HStack(spacing: 12) {
+            Button("Open FastCleanup") { ResultsWindowController.shared.show(state: state) }
+                .keyboardShortcut("o")
+                .foregroundStyle(.primary)
+            Spacer()
+            if let message = state.statusMessage {
+                Text(message).font(.caption).foregroundStyle(.secondary).lineLimit(1).help(message)
             }
-            .padding(.horizontal, 14).padding(.vertical, 10)
+            Button { state.scan() } label: { Image(systemName: "arrow.clockwise") }
+                .keyboardShortcut("r")
+                .disabled(state.isScanning || state.isCleaning || state.isArchiving)
+                .help(state.lastScan.map { "Scanned \(Format.relativeDate($0)). Scan again (⌘R)" } ?? "Scan (⌘R)")
+                .accessibilityLabel("Scan again")
+            Menu {
+                Button("Archive Inactive Projects…") { ProjectArchiveWindowController.shared.show(state: state) }
+                Button("Settings…") {
+                    openSettings()
+                    NSApp.activate(ignoringOtherApps: true)
+                }.keyboardShortcut(",")
+                Divider()
+                Button("Quit FastCleanup") { NSApplication.shared.terminate(nil) }.keyboardShortcut("q")
+            } label: {
+                Image(systemName: "ellipsis.circle")
+            }
+            .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+            .accessibilityLabel("More")
         }
+        .buttonStyle(.borderless)
+        .padding(.leading, 14).padding(.trailing, 22).padding(.vertical, 9)
     }
 }
 
@@ -381,7 +497,7 @@ struct FclonesSuggestionBanner: View {
                 Image(systemName: "wand.and.stars").foregroundStyle(.tint)
                 VStack(alignment: .leading, spacing: 1) {
                     Text("Shrink node_modules without deleting")
-                        .font(.system(size: 12, weight: .medium))
+                        .font(.callout.weight(.medium))
                     Text("Install fclones to dedupe identical files via APFS clones.")
                         .font(.caption2).foregroundStyle(.secondary).lineLimit(2)
                 }
@@ -404,9 +520,8 @@ struct EmptyStateView: View {
     @EnvironmentObject var state: AppState
     var body: some View {
         VStack(spacing: 16) {
-            DiskGauge(disk: state.disk)
-            VStack(spacing: 4) {
-                Text("\(Format.bytes(state.disk.free)) free of \(Format.bytes(state.disk.total))").font(.headline)
+            VStack(spacing: 6) {
+                FreeSpaceText()
                 Text("Scan to find caches, build artifacts, and junk you can safely remove.")
                     .font(.caption).foregroundStyle(.secondary)
                     .multilineTextAlignment(.center).padding(.horizontal, 30)
@@ -449,23 +564,25 @@ enum FileActions {
 
 struct SettingsView: View {
     @EnvironmentObject var state: AppState
-    @Binding var showSettings: Bool
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            Toggle(isOn: $state.useTrash) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Move to Trash").font(.system(size: 13, weight: .medium))
-                    Text("Recommended — items can be recovered. Turn off to delete permanently.")
-                        .font(.caption2).foregroundStyle(.secondary)
+        Form {
+            Section {
+                Toggle(isOn: $state.useTrash) {
+                    Text("Move to Trash")
+                    Text("You can recover items until you empty the Trash. If you turn this off, items are deleted permanently until you quit FastCleanup.")
                 }
-            }
-            Divider()
-            HStack {
-                Text("FastCleanup 1.1").font(.caption).foregroundStyle(.secondary)
-                Spacer()
-                Button("Quit", role: .destructive) { NSApplication.shared.terminate(nil) }.controlSize(.small)
+                Stepper(value: $state.freeSpaceGoalGiB, in: 10...200, step: 10) {
+                    Text("Free-space goal: \(Format.bytes(state.freeSpaceGoal))").monospacedDigit()
+                    Text(state.freeSpaceGap > 0 ? "\(Format.bytes(state.freeSpaceGap)) to go" : "Goal met")
+                }
+            } footer: {
+                Text("FastCleanup \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "development build")")
+                    .foregroundStyle(.secondary)
             }
         }
-        .padding(16).frame(maxHeight: .infinity, alignment: .top)
+        .formStyle(.grouped)
+        .frame(width: 440)
+        .fixedSize(horizontal: false, vertical: true)
     }
 }

@@ -3,6 +3,7 @@ set -euo pipefail
 cd "$(dirname "$0")"
 APP_NAME="FastCleanup"
 BUNDLE_ID="com.fastcleanup.app"
+VERSION="${VERSION:-1.4}"
 CONFIG="release"
 APP="dist/$APP_NAME.app"
 
@@ -12,8 +13,15 @@ if [[ "${1:-}" == "--universal" ]]; then
   ARCH_FLAGS=(--arch arm64 --arch x86_64)
 fi
 
+# macOS draws an app in its old style unless it's marked as linked with a current SDK.
+# Newer SwiftPM marks it with the minimum macOS version instead, so set both here.
+LINK_FLAGS=()
+for flag in -platform_version macos 14.0 "$(xcrun --sdk macosx --show-sdk-version)"; do
+  LINK_FLAGS+=(-Xlinker "$flag")
+done
+
 echo "▸ Compiling ($CONFIG ${ARCH_FLAGS[*]:-native})…"
-swift build -c "$CONFIG" ${ARCH_FLAGS[@]+"${ARCH_FLAGS[@]}"}
+swift build -c "$CONFIG" ${ARCH_FLAGS[@]+"${ARCH_FLAGS[@]}"} "${LINK_FLAGS[@]}"
 BIN="$(swift build -c "$CONFIG" ${ARCH_FLAGS[@]+"${ARCH_FLAGS[@]}"} --show-bin-path)/$APP_NAME"
 
 echo "▸ Assembling $APP …"
@@ -27,6 +35,7 @@ if [[ ! -f AppIcon.icns ]]; then
   ./scripts/make-icns.sh
 fi
 cp AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
+cp Resources/CleanupPriority.mlmodel THIRD_PARTY_NOTICES.md "$APP/Contents/Resources/"
 
 cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
@@ -36,8 +45,8 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>CFBundleDisplayName</key><string>$APP_NAME</string>
   <key>CFBundleExecutable</key><string>$APP_NAME</string>
   <key>CFBundleIdentifier</key><string>$BUNDLE_ID</string>
-  <key>CFBundleVersion</key><string>1.3</string>
-  <key>CFBundleShortVersionString</key><string>1.3</string>
+  <key>CFBundleVersion</key><string>$VERSION</string>
+  <key>CFBundleShortVersionString</key><string>$VERSION</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleIconFile</key><string>AppIcon</string>
   <key>CFBundleIconName</key><string>AppIcon</string>

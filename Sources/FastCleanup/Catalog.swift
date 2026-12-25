@@ -1,8 +1,12 @@
 import Foundation
+import Darwin
 
 enum CategoryCatalog {
-    static func all() -> [CategoryDefinition] {
-        let home = FileManager.default.homeDirectoryForCurrentUser
+    static func all(
+        home: URL = FileManager.default.homeDirectoryForCurrentUser,
+        temporaryRoot: URL = URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true),
+        sharedTemporaryRoot: URL = URL(fileURLWithPath: "/private/tmp", isDirectory: true)
+    ) -> [CategoryDefinition] {
         func h(_ p: String) -> URL { home.appending(path: p, directoryHint: .isDirectory) }
 
         let xcodeRoots = [
@@ -11,13 +15,36 @@ enum CategoryCatalog {
             h("Library/Developer/Xcode/tvOS DeviceSupport"),
             h("Library/Developer/Xcode/Archives"),
             h("Library/Developer/CoreSimulator/Caches"),
+            h("Library/Developer/CoreSimulator/Devices"),
         ]
         let pkgRoots = [
-            h("Library/pnpm"), h(".npm"), h(".pnpm-store"), h(".cache"),
-            h(".gradle/caches"), h(".cargo/registry"), h("Library/Caches/Yarn"),
+            h("Library/pnpm/store"), h(".npm/_cacache"), h(".pnpm-store"),
+            h(".gradle/caches"), h(".cargo/registry"), h(".m2/repository"),
+            h("Library/Caches/Yarn"), h("Library/Caches/org.swift.swiftpm"),
+            h("Library/Caches/pnpm"), h("Library/Caches/CocoaPods"),
+            h("Library/Caches/node-gyp"), h("Library/Caches/pip"),
+            h("Library/Caches/helm"), h(".cache/puppeteer"),
+            h(".cache/opencode"), h(".cache/uv"), h(".cache/node"),
+            h(".cache/prisma"), h(".cache/chrome-devtools-mcp"),
         ]
+        let validatedCacheNames = [
+            "io.rancherdesktop.app.ShipIt", "rancher-desktop-updater",
+            "com.postmanlabs.mac.ShipIt", "antigravity-updater",
+            "@zcodedesktop-updater", "electron", "com.apple.python",
+            "Sparkle_generate_appcast", "next-swc",
+            "copilot-desktop-gh-2.94.0", "typescript",
+        ]
+        let validatedCacheRoots = validatedCacheNames.map {
+            h("Library/Caches/\($0)")
+        }
+        let packageCacheNames = [
+            "Yarn", "org.swift.swiftpm", "pnpm", "CocoaPods",
+            "node-gyp", "pip", "helm",
+        ]
+        let appCacheExclusions = packageCacheNames + validatedCacheNames + ["Homebrew"]
         let appSupport = h("Library/Application Support")
         let containers = h("Library/Containers")
+        let codexWorkspaces = h("Documents/Codex")
         // VS Code-family editors keep a stale `state.vscdb.backup` snapshot next to the
         // live `state.vscdb` in globalStorage — frequently multiple GB, safe to delete
         // (the editor recreates it). The live `state.vscdb` itself is left untouched.
@@ -41,6 +68,7 @@ enum CategoryCatalog {
             appSupport.appending(path: "Slack/Service Worker", directoryHint: .isDirectory),
         ]
         let vmRoots = [
+            appSupport.appending(path: "Claude/vm_bundles", directoryHint: .isDirectory),
             appSupport.appending(path: "rancher-desktop/lima", directoryHint: .isDirectory),
             containers.appending(path: "com.docker.docker/Data/vms", directoryHint: .isDirectory),
             containers.appending(path: "com.docker.docker/Data/log", directoryHint: .isDirectory),
@@ -48,24 +76,29 @@ enum CategoryCatalog {
 
         var defs: [CategoryDefinition] = [
             .init(id: "app-caches", title: "Application Caches",
-                  subtitle: "~/Library/Caches", systemImage: "shippingbox.fill",
-                  tintHex: "3B82F6", safety: .safe, roots: [h("Library/Caches")], strategy: .children),
+                  subtitle: "~/Library/Caches — quit active apps first", systemImage: "shippingbox.fill",
+                  tintHex: "3B82F6", safety: .caution, roots: [h("Library/Caches")],
+                  strategy: .childrenExcluding(appCacheExclusions)),
+            .init(id: "validated-caches", title: "Tool Caches",
+                  subtitle: "App updater and developer tool caches",
+                  systemImage: "checkmark.shield.fill", tintHex: "0D9488", safety: .safe,
+                  roots: validatedCacheRoots, strategy: .paths),
             .init(id: "xcode-derived", title: "Xcode DerivedData",
                   subtitle: "Build intermediates & indexes", systemImage: "hammer.fill",
                   tintHex: "8B5CF6", safety: .safe,
                   roots: [h("Library/Developer/Xcode/DerivedData")], strategy: .children),
             .init(id: "xcode-support", title: "Xcode Device Support",
-                  subtitle: "Device support, archives, simulators", systemImage: "iphone",
+                  subtitle: "Device support, archives, simulator devices — resets simulator state", systemImage: "iphone",
                   tintHex: "A855F7", safety: .caution, roots: xcodeRoots, strategy: .children),
             .init(id: "node-modules", title: "node_modules",
                   subtitle: "Reinstall with your package manager", systemImage: "cube.box.fill",
                   tintHex: "22C55E", safety: .safe, roots: [home],
-                  strategy: .namedDirectories(["node_modules"])),
+                  strategy: .projectDirectories(["node_modules"])),
             .init(id: "build-artifacts", title: "Build Artifacts",
                   subtitle: "dist, .next, target, .turbo, __pycache__, .pytest_cache",
                   systemImage: "wrench.and.screwdriver.fill",
                   tintHex: "10B981", safety: .safe, roots: [home],
-                  strategy: .namedDirectories([
+                  strategy: .projectDirectories([
                     "target", ".next", "dist", ".turbo", ".parcel-cache", ".svelte-kit", "coverage",
                     "__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache", ".tox",
                   ])),
@@ -78,15 +111,23 @@ enum CategoryCatalog {
                   systemImage: "macwindow.on.rectangle", tintHex: "0891B2", safety: .safe,
                   roots: [h("Library/Saved Application State")], strategy: .children),
             .init(id: "pkg-stores", title: "Package Manager Stores",
-                  subtitle: "pnpm, npm, cargo, gradle", systemImage: "archivebox.fill",
-                  tintHex: "14B8A6", safety: .safe, roots: pkgRoots, strategy: .children),
+                  subtitle: "Cache/store data only — pnpm tools, Codex and Claude runtimes stay protected",
+                  systemImage: "archivebox.fill",
+                  tintHex: "14B8A6", safety: .safe, roots: pkgRoots,
+                  strategy: .paths),
+            .init(id: "terraform-workdirs", title: "Terraform Work Directories",
+                  subtitle: "Generated .terraform providers — review active workspaces first",
+                  systemImage: "shippingbox.and.arrow.backward.fill",
+                  tintHex: "7C3AED", safety: .caution,
+                  roots: [h("projects"), h("Documents"), h("Desktop")],
+                  strategy: .namedDirectories([".terraform"])),
             .init(id: "editor-state-backups", title: "Editor State Backups",
                   subtitle: "Stale *.vscdb.backup in Cursor / VS Code — live DB untouched",
                   systemImage: "externaldrive.badge.xmark", tintHex: "6366F1", safety: .safe,
                   roots: editorStateRoots, strategy: .namedFiles(suffixes: [".vscdb.backup"])),
             .init(id: "app-data-caches", title: "App Data Caches",
-                  subtitle: "Cursor, Claude, VS Code, Electron app caches",
-                  systemImage: "app.badge.fill", tintHex: "0EA5E9", safety: .safe,
+                  subtitle: "Cursor, Claude, VS Code, Electron — cache only; review first",
+                  systemImage: "app.badge.fill", tintHex: "0EA5E9", safety: .caution,
                   roots: [appSupport, containers],
                   strategy: .cacheDirectories(electronCacheNames)),
             .init(id: "ai-models", title: "Local AI Models",
@@ -98,7 +139,7 @@ enum CategoryCatalog {
                   systemImage: "message.fill", tintHex: "06B6D4", safety: .caution,
                   roots: messagingRoots, strategy: .children),
             .init(id: "container-vms", title: "Container VM Disks",
-                  subtitle: "Docker / Rancher — QUIT app first, removes containers",
+                  subtitle: "Claude, Docker / Rancher VMs — quit app first; re-download/reset required",
                   systemImage: "shippingbox.circle.fill", tintHex: "F43F5E", safety: .caution,
                   roots: vmRoots, strategy: .paths),
             .init(id: "git-repos", title: "Git Repositories",
@@ -106,15 +147,43 @@ enum CategoryCatalog {
                   systemImage: "arrow.triangle.branch", tintHex: "64748B", safety: .safe,
                   roots: [h("projects")], strategy: .gitRepositories(minBytes: 200 * 1024 * 1024),
                   action: .gitCompact),
+            .init(id: "git-worktrees", title: "Unused Git Worktrees",
+                  subtitle: "Merged, clean and idle for a day — branches are kept",
+                  systemImage: "arrow.triangle.merge", tintHex: "8B5CF6", safety: .caution,
+                  roots: [h("projects")], strategy: .gitWorktrees(home: home), action: .removeWorktree),
             .init(id: "trash", title: "Trash", subtitle: "~/.Trash", systemImage: "trash.fill",
                   tintHex: "EF4444", safety: .safe, roots: [h(".Trash")], strategy: .children),
-            .init(id: "logs", title: "Logs", subtitle: "~/Library/Logs", systemImage: "doc.text.fill",
-                  tintHex: "F59E0B", safety: .safe, roots: [h("Library/Logs")], strategy: .children),
+            .init(id: "logs", title: "Stale Logs",
+                  subtitle: "~/Library/Logs files older than 7 days",
+                  systemImage: "doc.text.fill", tintHex: "F59E0B", safety: .safe,
+                  roots: [h("Library/Logs")], strategy: .oldFiles(olderThanDays: 7)),
+            .init(id: "codex-artifacts", title: "Codex Temporary Artifacts",
+                  subtitle: "Stale Codex temp files and Git-ignored workspace builds",
+                  systemImage: "sparkles.rectangle.stack.fill", tintHex: "10A37F", safety: .safe,
+                  roots: [codexWorkspaces, temporaryRoot],
+                  strategy: .codexArtifacts(
+                    workspacesRoot: codexWorkspaces,
+                    temporaryRoot: temporaryRoot,
+                    olderThanDays: 1
+                  )),
+            .init(id: "system-temp-artifacts", title: "Stale System Temporary Files",
+                  subtitle: "Your inactive /private/tmp entries older than 24 hours",
+                  systemImage: "clock.badge.checkmark.fill", tintHex: "64748B", safety: .safe,
+                  roots: [sharedTemporaryRoot],
+                  strategy: .systemTemporaryArtifacts(
+                    root: sharedTemporaryRoot,
+                    ownerID: getuid(),
+                    olderThanHours: 24
+                  )),
             .init(id: "tmp-files", title: "Temporary Files",
                   subtitle: "$TMPDIR — session temp files, recreated automatically",
                   systemImage: "hourglass", tintHex: "94A3B8", safety: .safe,
-                  roots: [URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)],
-                  strategy: .children),
+                  roots: [temporaryRoot],
+                  strategy: .childrenExcludingPrefixes([".com.openai.codex."])),
+            .init(id: "old-screenshots", title: "Old Screenshots",
+                  subtitle: "Desktop screenshots older than 14 days", systemImage: "camera.viewfinder",
+                  tintHex: "0EA5E9", safety: .safe, roots: [h("Desktop")],
+                  strategy: .oldScreenshots(olderThanDays: 14)),
             .init(id: "old-downloads", title: "Old Downloads",
                   subtitle: "Not modified in 90+ days", systemImage: "arrow.down.circle.fill",
                   tintHex: "F97316", safety: .caution, roots: [h("Downloads")],
@@ -173,13 +242,13 @@ enum CategoryCatalog {
                                 "pnpm store prune — remove unreferenced packages",
                                 image: "archivebox.fill", tint: "F69220", safety: .safe,
                                 exe: "pnpm", args: ["store", "prune"],
-                                sizingRoots: [h("Library/pnpm"), h(".pnpm-store")]))
+                                sizingRoots: [h("Library/pnpm/store"), h(".pnpm-store")]))
         }
 
         // ---- Non-destructive node_modules optimization (APFS clone dedupe) -------
         if CommandRunner.hasBinary("fclones") && CommandRunner.isAPFS(home) {
             defs.append(.init(
-                id: "node-modules-dedupe", title: "Optimize node_modules (dedupe)",
+                id: "node-modules-dedupe", title: "Deduplicate node_modules",
                 subtitle: "Share identical files via APFS clones — projects keep working",
                 systemImage: "square.on.square.dashed", tintHex: "16A34A", safety: .safe,
                 roots: [home], strategy: .command(sizingRoots: []),

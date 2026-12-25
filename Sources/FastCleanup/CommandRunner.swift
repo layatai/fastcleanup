@@ -137,7 +137,7 @@ enum CommandRunner {
             ?? Output(code: -1, stdout: "", stderr: "fclones dedupe failed")
     }
 
-    private static func capture(_ exe: URL, _ args: [String], stdin: FileHandle? = nil) throws -> Output {
+    static func capture(_ exe: URL, _ args: [String], stdin: FileHandle? = nil, input: String? = nil) throws -> Output {
         let p = Process()
         p.executableURL = exe
         p.arguments = args
@@ -146,7 +146,19 @@ enum CommandRunner {
         p.standardOutput = outPipe
         p.standardError = errPipe
         if let stdin { p.standardInput = stdin }
+        let inPipe = input.map { _ in Pipe() }
+        if let inPipe { p.standardInput = inPipe }
         try p.run()
+        if let inPipe, let input {
+            // Off-thread: the child may fill its output pipe before it has read all input.
+            // Without SIGPIPE, a child that exits early gives a write error instead of killing the app.
+            let writer = inPipe.fileHandleForWriting
+            _ = fcntl(writer.fileDescriptor, F_SETNOSIGPIPE, 1)
+            DispatchQueue.global().async {
+                try? writer.write(contentsOf: Data(input.utf8))
+                try? writer.close()
+            }
+        }
         // Read before waiting to avoid deadlock if the pipe buffer fills.
         let outData = outPipe.fileHandleForReading.readDataToEndOfFile()
         let errData = errPipe.fileHandleForReading.readDataToEndOfFile()
