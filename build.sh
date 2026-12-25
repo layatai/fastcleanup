@@ -13,8 +13,15 @@ if [[ "${1:-}" == "--universal" ]]; then
   ARCH_FLAGS=(--arch arm64 --arch x86_64)
 fi
 
+# macOS draws an app in its old style unless it's marked as linked with a current SDK.
+# Newer SwiftPM marks it with the minimum macOS version instead, so set both here.
+LINK_FLAGS=()
+for flag in -platform_version macos 14.0 "$(xcrun --sdk macosx --show-sdk-version)"; do
+  LINK_FLAGS+=(-Xlinker "$flag")
+done
+
 echo "▸ Compiling ($CONFIG ${ARCH_FLAGS[*]:-native})…"
-swift build -c "$CONFIG" ${ARCH_FLAGS[@]+"${ARCH_FLAGS[@]}"}
+swift build -c "$CONFIG" ${ARCH_FLAGS[@]+"${ARCH_FLAGS[@]}"} "${LINK_FLAGS[@]}"
 BIN="$(swift build -c "$CONFIG" ${ARCH_FLAGS[@]+"${ARCH_FLAGS[@]}"} --show-bin-path)/$APP_NAME"
 
 echo "▸ Assembling $APP …"
