@@ -57,7 +57,7 @@ enum CollectStrategy: Sendable {
     case largeFiles(minBytes: Int64)
     case oldFiles(olderThanDays: Int)
     /// Files directly inside each root whose name contains a configured token and are old enough.
-    case oldNamedFiles(containing: [String], olderThanDays: Int)
+    case oldScreenshots(olderThanDays: Int)
     /// Conservative Codex cleanup: stale OS temp files plus stale, Git-ignored
     /// build/work directories from Codex-created workspaces.
     case codexArtifacts(workspacesRoot: URL, temporaryRoot: URL, olderThanDays: Int)

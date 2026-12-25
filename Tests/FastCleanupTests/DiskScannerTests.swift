@@ -60,19 +60,23 @@ final class DiskScannerTests: XCTestCase {
         XCTAssertEqual(items.map(\.name), [included.lastPathComponent])
     }
 
-    func testOldNamedFilesOnlyMatchesOldDesktopScreenshots() throws {
-        let oldScreenshot = try createFile(named: "Screenshot old.png", ageInDays: 15)
-        let oldScreenShot = try createFile(named: "Screen Shot old.png", ageInDays: 15)
-        _ = try createFile(named: "Screenshot recent.png", ageInDays: 1)
+    func testOnlyOldDesktopScreenshotsAreListed() throws {
+        let oldScreenshot = try createFile(named: "Screenshot 2026-01-02 at 09.41.00.png", ageInDays: 15)
+        let oldScreenShot = try createFile(named: "Screen Shot 2020-01-02 at 9.41.00 AM.jpg", ageInDays: 15)
+        _ = try createFile(named: "Screenshot 2026-01-03 at 09.41.00.png", ageInDays: 1)
+        for name in ["ScreenshotView.swift", "Screenshot instructions.docx", "Screenshot of contract.png",
+                     "Screenshot 2026-01-02 at 09.41.00.txt", "My Screenshot 2026-01-02 at 09.41.00.png"] {
+            _ = try createFile(named: name, ageInDays: 15)
+        }
         _ = try createFile(named: "notes.png", ageInDays: 15)
         let nested = root.appending(path: "nested", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: nested, withIntermediateDirectories: true)
-        _ = try createFile(named: "Screenshot nested.png", ageInDays: 15, in: nested)
+        _ = try createFile(named: "Screenshot 2026-01-04 at 09.41.00.png", ageInDays: 15, in: nested)
 
         let definition = CategoryDefinition(
             id: "old-screenshots", title: "Old Screenshots", subtitle: "", systemImage: "camera",
             tintHex: "000000", safety: .safe, roots: [root],
-            strategy: .oldNamedFiles(containing: ["Screenshot", "Screen Shot"], olderThanDays: 14)
+            strategy: .oldScreenshots(olderThanDays: 14)
         )
 
         let items = DiskScanner().collect(definition)

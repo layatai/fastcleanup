@@ -96,6 +96,7 @@ struct ProjectArchiver: Sendable {
             throw ProjectArchiveError.outputExists(finalURL)
         }
 
+        let fingerprint = try sourceFingerprint(of: source)
         let sourceEntries = entryCount(at: source)
         var succeeded = false
         defer {
@@ -120,6 +121,10 @@ struct ProjectArchiver: Sendable {
             )
         }
 
+        guard try sourceFingerprint(of: source) == fingerprint else {
+            throw ProjectArchiveError.sourceChanged(candidate.name)
+        }
+
         try fileManager.moveItem(at: partialURL, to: finalURL)
         let hash = try sha256(of: finalURL)
         let archiveSize = Int64(
@@ -133,6 +138,7 @@ struct ProjectArchiver: Sendable {
             archiveSize: archiveSize,
             entryCount: sourceEntries,
             sha256: hash,
+            sourceFingerprint: fingerprint,
             sourceDisposition: .preserved
         )
     }
@@ -153,6 +159,11 @@ struct ProjectArchiver: Sendable {
                 source: record.entryCount,
                 archive: archiveEntries
             )
+        }
+
+        // Last, right before removal: a long batch leaves time to edit a project already archived.
+        guard try sourceFingerprint(of: record.candidate.url) == record.sourceFingerprint else {
+            throw ProjectArchiveError.sourceChanged(record.candidate.name)
         }
 
         if useTrash {
@@ -325,6 +336,27 @@ struct ProjectArchiver: Sendable {
         return count
     }
 
+    /// Hashes the path, type, size and change times of everything in the project. The status
+    /// change time can't be set back, so it also catches edits that restore the modified date.
+    private func sourceFingerprint(of root: URL) throws -> String {
+        guard let enumerator = fileManager.enumerator(atPath: root.path) else {
+            throw ProjectArchiveError.invalidSource(root)
+        }
+        var lines: [String] = []
+        for path in [""] + enumerator.compactMap({ $0 as? String }) {
+            var info = stat()
+            guard lstat(path.isEmpty ? root.path : root.path + "/" + path, &info) == 0 else {
+                throw ProjectArchiveError.sourceChanged(root.lastPathComponent)
+            }
+            let (modified, changed) = (info.st_mtimespec, info.st_ctimespec)
+            lines.append("\(path)\0\(info.st_mode) \(info.st_ino) \(info.st_size) "
+                + "\(modified.tv_sec).\(modified.tv_nsec) \(changed.tv_sec).\(changed.tv_nsec)")
+        }
+        var hash = SHA256()
+        for line in lines.sorted() { hash.update(data: Data((line + "\0").utf8)) }
+        return hash.finalize().map { String(format: "%02x", $0) }.joined()
+    }
+
     private func sha256(of url: URL) throws -> String {
         let handle = try FileHandle(forReadingFrom: url)
         defer { try? handle.close() }
@@ -408,7 +440,8 @@ struct ProjectArchiver: Sendable {
             "Every listed archive passed `zstd -t`, a full tar entry-count comparison, "
                 + "and SHA-256 calculation. Source removal, when requested, ran only after "
                 + "all selected projects were archived successfully and the initial report "
-                + "and checksum manifest were written.",
+                + "and checksum manifest were written, and only for projects that hadn't changed "
+                + "since they were archived.",
             "",
         ]
         return lines.joined(separator: "\n")

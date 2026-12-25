@@ -25,8 +25,16 @@ final class ProjectArchiveScannerTests: XCTestCase {
         try FileManager.default.createDirectory(at: nestedOld, withIntermediateDirectories: true)
         try FileManager.default.setAttributes(
             [.modificationDate: now.addingTimeInterval(-181 * 86_400)],
+            ofItemAtPath: nestedOld.path
+        )
+        try FileManager.default.setAttributes(
+            [.modificationDate: now.addingTimeInterval(-181 * 86_400)],
             ofItemAtPath: container.path
         )
+        // Edited today, though its own folder's date is old.
+        let edited = try createProject(named: "edited-project", ageInDays: 181, isGit: false)
+        try FileManager.default.setAttributes(
+            [.modificationDate: now], ofItemAtPath: edited.appending(path: "data.bin").path)
         let symlink = root.appending(path: "linked-project")
         try FileManager.default.createSymbolicLink(at: symlink, withDestinationURL: oldProject)
 
@@ -53,10 +61,13 @@ final class ProjectArchiveScannerTests: XCTestCase {
                 withIntermediateDirectories: true
             )
         }
-        try FileManager.default.setAttributes(
-            [.modificationDate: now.addingTimeInterval(-Double(ageInDays) * 86_400)],
-            ofItemAtPath: project.path
-        )
+        let paths = ["data.bin"] + (isGit ? [".git"] : [])
+        for path in paths.map({ project.appending(path: $0).path }) + [project.path] {
+            try FileManager.default.setAttributes(
+                [.modificationDate: now.addingTimeInterval(-Double(ageInDays) * 86_400)],
+                ofItemAtPath: path
+            )
+        }
         return project
     }
 }

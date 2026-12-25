@@ -74,6 +74,34 @@ final class ProjectArchiverTests: XCTestCase {
         XCTAssertTrue(checksums.contains("\(record.sha256)  sample-project.tar.zst"))
     }
 
+    func testProjectChangedAfterArchivingIsKept() throws {
+        guard let zstdURL = CommandRunner.resolve("zstd") else { throw XCTSkip("zstd is not installed") }
+        let archiver = ProjectArchiver(zstdURL: zstdURL)
+        let fm = FileManager.default
+        // Same size and modified date, a new file, and a deleted file.
+        let edits: [String: (URL) throws -> Void] = [
+            "edited": { project in
+                let file = project.appending(path: "README.md")
+                let date = try XCTUnwrap(fm.attributesOfItem(atPath: file.path)[.modificationDate] as? Date)
+                try Data("HELLO".utf8).write(to: file)
+                try fm.setAttributes([.modificationDate: date], ofItemAtPath: file.path)
+            },
+            "added": { try Data("new".utf8).write(to: $0.appending(path: "nested/new.txt")) },
+            "removed": { try fm.removeItem(at: $0.appending(path: "nested/data.bin")) },
+        ]
+        for (name, edit) in edits {
+            let project = try createProject(named: name)
+            let candidate = candidate(for: project)
+            let session = try archiver.prepareSession(destinationRoot: destinationRoot, projects: [candidate])
+            let record = try archiver.archive(candidate, in: session)
+            try edit(project)
+            XCTAssertThrowsError(try archiver.removeVerifiedSource(for: record, useTrash: false), name) {
+                guard case ProjectArchiveError.sourceChanged = $0 else { return XCTFail("\(name): \($0)") }
+            }
+            XCTAssertTrue(fm.fileExists(atPath: project.path), name)
+        }
+    }
+
     func testFailedArchiveNeverRemovesSourceOrLeavesPartialOutput() throws {
         let project = try createProject(named: "must-survive")
         let candidate = candidate(for: project)

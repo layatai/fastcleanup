@@ -24,10 +24,12 @@ struct ProjectArchiveScanner: Sendable {
             let values = try? url.resourceValues(forKeys: keys)
             guard values?.isDirectory == true,
                   values?.isSymbolicLink != true,
-                  let modified = values?.contentModificationDate,
-                  modified < cutoff else { return nil }
-            let size = diskScanner.size(of: url)
-            guard size > 0 else { return nil }
+                  let folderDate = values?.contentModificationDate,
+                  folderDate < cutoff else { return nil }
+            // The folder's own date misses edits to existing files and changes in subfolders.
+            let (size, newest) = diskScanner.measure(url)
+            let modified = newest ?? folderDate
+            guard size > 0, modified < cutoff else { return nil }
             let gitPath = url.appending(path: ".git").path
             return ProjectArchiveCandidate(
                 url: url,

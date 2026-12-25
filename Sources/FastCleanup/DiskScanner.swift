@@ -1,4 +1,5 @@
 import Foundation
+import UniformTypeIdentifiers
 
 struct DiskScanner: Sendable {
     private let codexArtifactLocator: CodexArtifactLocator
@@ -28,8 +29,7 @@ struct DiskScanner: Sendable {
         case .namedFiles(let s):        return namedFiles(suffixes: s, under: def.roots)
         case .largeFiles(let m):        return largeFiles(minBytes: m, under: def.roots)
         case .oldFiles(let d):          return oldFiles(olderThanDays: d, under: def.roots)
-        case .oldNamedFiles(let n, let d):
-            return oldNamedFiles(containing: n, olderThanDays: d, in: def.roots)
+        case .oldScreenshots(let d):    return oldScreenshots(olderThanDays: d, in: def.roots)
         case .codexArtifacts(let workspacesRoot, let temporaryRoot, let days):
             return codexArtifactLocator.collect(
                 workspacesRoot: workspacesRoot,
@@ -227,8 +227,9 @@ struct DiskScanner: Sendable {
     }
 
     /// Matches only direct child files. This keeps a Desktop screenshot cleanup from
-    /// reaching into project folders or nested user content.
-    func oldNamedFiles(containing names: [String], olderThanDays days: Int, in roots: [URL]) -> [ScanItem] {
+    /// reaching into project folders or nested user content. Only images still named the way
+    /// macOS names screenshots count: a renamed one was probably kept on purpose.
+    func oldScreenshots(olderThanDays days: Int, in roots: [URL]) -> [ScanItem] {
         let fm = FileManager.default
         let cutoff = Date().addingTimeInterval(-Double(days) * 86_400)
         let keys: Set<URLResourceKey> = [.isRegularFileKey, .totalFileAllocatedSizeKey,
@@ -240,7 +241,10 @@ struct DiskScanner: Sendable {
             ) else { continue }
             for child in children {
                 if Task.isCancelled { break }
-                guard names.contains(where: { child.lastPathComponent.range(of: $0, options: .caseInsensitive) != nil }) else { continue }
+                guard child.lastPathComponent.range(of: #"^(Screenshot|Screen Shot) \d{4}-\d{2}-\d{2} "#,
+                                                    options: .regularExpression) != nil,
+                      UTType(filenameExtension: child.pathExtension)?.conforms(to: .image) == true
+                else { continue }
                 let values = try? child.resourceValues(forKeys: keys)
                 guard values?.isRegularFile == true,
                       let modified = values?.contentModificationDate,

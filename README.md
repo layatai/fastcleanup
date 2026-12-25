@@ -104,7 +104,7 @@ warning-free. Requires **macOS 14+**.
 | **Stale Logs** | Files under `~/Library/Logs` older than seven days | ✅ |
 | **Codex Temporary Artifacts** | Stale `.com.openai.codex.*` files and stale Git-ignored `build` / `.build` / `work` workspace directories | ✅ |
 | **Stale System Temporary Files** | Your inactive top-level `/private/tmp` entries older than 24 hours; system-owned, recent, and open files are preserved | ✅ |
-| **Old Screenshots** | Desktop files named Screenshot / Screen Shot, older than 14 days | ✅ |
+| **Old Screenshots** | Desktop images with macOS's own screenshot names, older than 14 days | ✅ |
 | **Old Downloads** | `~/Downloads` not modified in 90+ days | ⚠️ |
 | **Large Files** | Files over 500 MB in Desktop / Documents / Movies | ⚠️ |
 

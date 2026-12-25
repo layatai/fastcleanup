@@ -22,6 +22,8 @@ struct ProjectArchiveRecord: Sendable {
     let archiveSize: Int64
     let entryCount: Int
     let sha256: String
+    /// State of every file in the project when it was archived.
+    let sourceFingerprint: String
     var sourceDisposition: ArchiveSourceDisposition
 }
 
@@ -51,6 +53,7 @@ enum ProjectArchiveError: LocalizedError {
     case commandFailed(String)
     case entryCountMismatch(project: String, source: Int, archive: Int)
     case checksumMismatch(String)
+    case sourceChanged(String)
     case sourceRemovalFailed(URL)
 
     var errorDescription: String? {
@@ -73,6 +76,8 @@ enum ProjectArchiveError: LocalizedError {
             return "\(project) verification failed: source has \(source) entries; archive has \(archive)."
         case .checksumMismatch(let project):
             return "\(project) checksum changed after archive verification."
+        case .sourceChanged(let project):
+            return "\(project) changed after archiving started, so the project was kept. Archive it again."
         case .sourceRemovalFailed(let url):
             return "Verified archive exists, but the source could not be removed: \(url.path)"
         }

@@ -183,7 +183,7 @@ enum CategoryCatalog {
             .init(id: "old-screenshots", title: "Old Screenshots",
                   subtitle: "Desktop screenshots older than 14 days", systemImage: "camera.viewfinder",
                   tintHex: "0EA5E9", safety: .safe, roots: [h("Desktop")],
-                  strategy: .oldNamedFiles(containing: ["Screenshot", "Screen Shot"], olderThanDays: 14)),
+                  strategy: .oldScreenshots(olderThanDays: 14)),
             .init(id: "old-downloads", title: "Old Downloads",
                   subtitle: "Not modified in 90+ days", systemImage: "arrow.down.circle.fill",
                   tintHex: "F97316", safety: .caution, roots: [h("Downloads")],
