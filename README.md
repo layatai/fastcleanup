@@ -27,7 +27,7 @@ warning-free. Requires **macOS 14+**.
 - **🪟 Two ways to work** — a compact **menu-bar popover** (now **drag-to-resize**
   from the corner grip; your size is remembered), or a full **native results
   window** with a category sidebar and a sortable, multi-select table (Name ·
-  Rating · Modified · Size) and an inspector. The window only appears on demand — no Dock icon
+  Rating · Modified · Size) and a details pane. The window only appears on demand — no Dock icon
   until you open it.
 - **🧭 Location-aware rows** — every item shows *where* it lives, so you can tell
   ten different `node_modules` apart before removing them.
@@ -60,7 +60,7 @@ warning-free. Requires **macOS 14+**.
   tools' own reclaimers — `brew cleanup`, `docker … prune`, `pnpm store prune` —
   each shown only when the tool is installed, and opt-in (never auto-selected).
 - **🧬 node_modules dedupe (non-destructive)** — when `fclones` is installed on an
-  APFS volume, *Optimize node_modules (dedupe)* replaces identical files across your
+  APFS volume, *Deduplicate node_modules* replaces identical files across your
   `node_modules` trees with copy-on-write **clones**, reclaiming space while the
   projects keep working. (Tip: `pnpm` prevents the duplication structurally.)
   Don't have `fclones`? A one-click **Install** banner appears (runs
@@ -115,7 +115,7 @@ warning-free. Requires **macOS 14+**.
 | **Homebrew cleanup** | `brew cleanup -s` (✅ safe) · **Homebrew autoremove** `brew autoremove` (⚠️) |
 | **Docker prune** | `docker system / builder / image / container prune -f` (⚠️) · `docker volume prune -f` (⚠️ destructive) |
 | **pnpm store prune** | `pnpm store prune` — removes unreferenced packages (✅ safe) |
-| **Optimize node_modules (dedupe)** | `fclones` APFS clone-dedupe — non-destructive (requires `fclones` + APFS) |
+| **Deduplicate node_modules** | `fclones` APFS clone-dedupe — non-destructive (requires `fclones` + APFS) |
 
 ✅ = pre-selected (safe, regenerates) · ⚠️ = opt-in (review first). Command-based
 cleanups are always opt-in.

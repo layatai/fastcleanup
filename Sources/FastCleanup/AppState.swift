@@ -86,6 +86,8 @@ final class AppState: ObservableObject {
         return parts.joined(separator: " ")
     }
 
+    var isBusy: Bool { isScanning || isCleaning || isArchiving }
+
     func toggle(_ id: String) {
         guard !isScanning else { return }   // the finished scan sets the selection
         if selected.contains(id) { selected.remove(id) } else { selected.insert(id) }
@@ -110,7 +112,7 @@ final class AppState: ObservableObject {
                 CommandRunner.clearCache()
                 return (CategoryCatalog.all(), CleanupAdvisor())
             }.value
-            guard let self else { return }
+            guard let self, !Task.isCancelled else { return }
             self.progress = ScanProgress(total: defs.count, completed: 0, current: nil)
             var collected: [CategoryResult] = []
             await withTaskGroup(of: CategoryResult.self) { group in
@@ -120,6 +122,7 @@ final class AppState: ObservableObject {
                     }
                 }
                 for await r in group {
+                    if Task.isCancelled { break }   // a stopped scan must not write over the next one
                     collected.append(r)
                     self.progress.completed += 1
                     self.progress.current = r.definition.title
@@ -128,6 +131,7 @@ final class AppState: ObservableObject {
                         .sorted { $0.totalSize > $1.totalSize }
                 }
             }
+            guard !Task.isCancelled else { return }
             self.selected = Set(collected.filter { $0.definition.defaultSelected && $0.totalSize > 0 }.map(\.id))
             self.isScanning = false
             self.lastScan = Date()

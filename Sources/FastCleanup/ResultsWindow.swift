@@ -12,11 +12,56 @@ final class WindowModel: ObservableObject {
         let categories: Set<String>
     }
 
-    @Published var page: String? = overviewID
+    @Published var page = overviewID {
+        didSet {
+            guard page != oldValue, !isTraveling else { return }
+            backStack.append(oldValue)
+            forwardStack = []
+        }
+    }
+    @Published private(set) var backStack: [String] = []
+    @Published private(set) var forwardStack: [String] = []
+    private var isTraveling = false
+    @Published var columns = NavigationSplitViewVisibility.all
     @Published var filter = DetailWindowView.ItemFilter.all
-    @Published var showInspector = true
+    @Published var showDetails = true
     @Published var reviewing: ReviewRequest?
     weak var searchField: NSSearchField?
+
+    var isSidebarHidden: Bool { columns == .detailOnly }
+    func toggleSidebar() { columns = isSidebarHidden ? .all : .detailOnly }
+
+    func goBack() {
+        guard let target = backStack.popLast() else { return }
+        forwardStack.append(page)
+        travel(to: target)
+    }
+
+    func goForward() {
+        guard let target = forwardStack.popLast() else { return }
+        backStack.append(page)
+        travel(to: target)
+    }
+
+    /// Forgets pages that a scan or cleanup removed, so Back never lands on one.
+    func keepPages(_ categories: [String]) {
+        let valid = Set(categories + [Self.overviewID])
+        if !valid.contains(page) { travel(to: Self.overviewID) }
+        func pruned(_ stack: [String]) -> [String] {
+            var kept: [String] = []
+            for id in stack where valid.contains(id) && id != kept.last { kept.append(id) }
+            if kept.last == page { kept.removeLast() }
+            return kept
+        }
+        backStack = pruned(backStack)
+        forwardStack = pruned(forwardStack)
+    }
+
+    private func travel(to target: String) {
+        isTraveling = true
+        page = target
+        isTraveling = false
+    }
 
     func review(_ categories: Set<String>) { reviewing = ReviewRequest(categories: categories) }
     func focusSearch() { searchField?.window?.makeFirstResponder(searchField) }

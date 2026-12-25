@@ -2,7 +2,7 @@ import SwiftUI
 import AppKit
 
 /// A full, native results window: overview and categories in the sidebar, a sortable item
-/// table, and an inspector that explains each rating. Opened from the menu-bar panel.
+/// table, and a details pane that explains each rating. Opened from the menu-bar panel.
 struct DetailWindowView: View {
     @EnvironmentObject var state: AppState
     @ObservedObject var model = WindowModel.shared
@@ -30,6 +30,8 @@ struct DetailWindowView: View {
 
     private var current: CategoryResult? { state.visibleResults.first { $0.id == model.page } }
 
+    private var isOverview: Bool { model.page == WindowModel.overviewID }
+
     private func rows(_ category: CategoryResult) -> [ScanItem] {
         category.items
             .filter { model.filter.matches($0) && (search.isEmpty || $0.path.localizedCaseInsensitiveContains(search)) }
@@ -37,7 +39,7 @@ struct DetailWindowView: View {
     }
 
     var body: some View {
-        NavigationSplitView {
+        NavigationSplitView(columnVisibility: $model.columns) {
             sidebar
         } detail: {
             detail
@@ -50,6 +52,9 @@ struct DetailWindowView: View {
         .sheet(item: $model.reviewing) { request in
             CleanReviewView(categoryIDs: request.categories) { model.reviewing = nil }
                 .frame(width: 440)
+        }
+        .onChange(of: state.isScanning ? nil : state.visibleResults.map(\.id)) { _, ids in
+            if let ids { model.keepPages(ids) }
         }
         .onChange(of: model.page) { selection = []; model.filter = .all; search = "" }
     }
@@ -69,7 +74,7 @@ struct DetailWindowView: View {
     // MARK: Sidebar
 
     private var sidebar: some View {
-        List(selection: $model.page) {
+        List(selection: Binding<String?>(get: { model.page }, set: { if let id = $0 { model.page = id } })) {
             Label("Overview", systemImage: "gauge.with.dots.needle.33percent").tag(WindowModel.overviewID)
             // Grouped as on Overview, so "Check first" is said once and not on every row.
             ForEach(CleanCost.allCases, id: \.self) { cost in
@@ -80,6 +85,7 @@ struct DetailWindowView: View {
             }
         }
         .listStyle(.sidebar)
+        .toolbar(removing: .sidebarToggle)   // ours stays visible when the sidebar is hidden
         .navigationSplitViewColumnWidth(min: 230, ideal: 290, max: 300)
     }
 
@@ -96,16 +102,16 @@ struct DetailWindowView: View {
             Spacer(minLength: 4)
             Text(r.sizeText).font(.caption).foregroundStyle(.secondary).monospacedDigit()
         }
-        .help(r.definition.subtitle)
+        .help("\(r.definition.title)\n\(r.definition.subtitle)")   // long titles are cut off here
     }
 
     // MARK: Detail
 
     @ViewBuilder private var detail: some View {
-        if state.results.isEmpty {
-            if state.isScanning {
-                ScanningView()
-            } else {
+        if state.isScanning && current == nil && (state.results.isEmpty || !isOverview) {
+            ScanningView().navigationTitle("Scanning…").navigationSubtitle("")
+        } else if state.results.isEmpty {
+            Group {
                 ContentUnavailableView {
                     Label("No results yet", systemImage: "sparkles")
                 } description: {
@@ -114,6 +120,7 @@ struct DetailWindowView: View {
                     Button("Scan Now") { state.scan() }.buttonStyle(.borderedProminent)
                 }
             }
+            .navigationTitle("Overview").navigationSubtitle("")
         } else if let category = current {
             categoryPage(category)
         } else {
@@ -139,15 +146,16 @@ struct DetailWindowView: View {
                     }
             }
             .frame(minWidth: 480)   // all four columns, so Size is never pushed out of view
-            if model.showInspector {
+            if model.showDetails {
                 Divider()
-                inspector(category, rows: rows).frame(width: 240)
+                details(category, rows: rows).frame(width: 240)
             }
         }
         .navigationTitle(category.definition.title)
         .navigationSubtitle(rows.count == category.count
                             ? "\(category.countText) · \(category.sizeText)"
-                            : "\(rows.count.formatted()) of \(category.countText)")
+                            : "\(rows.count.formatted()) of \(category.countText)"
+                                + (model.filter == .all ? "" : " · \(model.filter.rawValue)"))
     }
 
     private func table(_ cat: CategoryResult, rows: [ScanItem]) -> some View {
@@ -202,9 +210,9 @@ struct DetailWindowView: View {
         .disabled(state.isCleaning)
     }
 
-    // MARK: Inspector
+    // MARK: Details
 
-    @ViewBuilder private func inspector(_ cat: CategoryResult, rows: [ScanItem]) -> some View {
+    @ViewBuilder private func details(_ cat: CategoryResult, rows: [ScanItem]) -> some View {
         // Only visible rows: search and filters keep the selection of rows they hide.
         let chosen = rows.filter { selection.contains($0.id) }
         ScrollView {
@@ -255,38 +263,42 @@ struct DetailWindowView: View {
 
     // MARK: Toolbar
 
+    /// Items depend on the page, not on results: a rescan empties those and would make the toolbar jump.
     @ToolbarContentBuilder private var toolbar: some ToolbarContent {
-        ToolbarItemGroup(placement: .primaryAction) {
-            Button { state.scan() } label: {
-                Label(state.isScanning ? "Scanning…" : "Scan Again", systemImage: "arrow.clockwise")
+        ToolbarItemGroup(placement: .navigation) {
+            Button { model.toggleSidebar() } label: { Label("Sidebar", systemImage: "sidebar.leading") }
+                .help(model.isSidebarHidden ? "Show the sidebar (⌃⌘S)" : "Hide the sidebar (⌃⌘S)")
+            HistoryButton(isBack: true)
+            HistoryButton(isBack: false)
+        }
+        if !isOverview {
+            // Has a title: a bare trash icon looks like it acts on the selected rows.
+            ToolbarItem(placement: .primaryAction) {
+                CleanCategoryButton(state: state)
             }
-            .help("Scan again (⌘R)")
-            .disabled(state.isScanning || state.isCleaning || state.isArchiving)
-
-            if let category = current {
-                Button { model.review([category.id]) } label: {
-                    Label(category.separateCleanupButtonTitle(useTrash: state.useTrash) + "…",
-                          systemImage: category.definition.actionLabel.icon)
-                }
-                .help(category.definition.actionLabel.text + "…")
-                .disabled(state.isCleaning || state.isScanning || state.isArchiving)
+            toolbarGap
+        }
+        ToolbarItemGroup(placement: .primaryAction) {
+            ScanButton(state: state)
+            if !isOverview {
+                Button { model.showDetails.toggle() } label: { Label("Details", systemImage: "sidebar.trailing") }
+                    .help(model.showDetails ? "Hide details (⌥⌘I)" : "Show details (⌥⌘I)")
             }
         }
-        if current != nil {
+        if !isOverview {
             toolbarGap
             ToolbarItem(placement: .primaryAction) {
-                Button { model.showInspector.toggle() } label: {
-                    Label("Inspector", systemImage: "sidebar.trailing")
+                Menu {
+                    Picker("Filter", selection: $model.filter) {
+                        ForEach(ItemFilter.allCases) { Text($0.rawValue).tag($0) }
+                    }
+                    .pickerStyle(.inline).labelsHidden()
+                } label: {
+                    Label(model.filter == .all ? "Filter" : "Filter: \(model.filter.rawValue)",
+                          systemImage: "line.3.horizontal.decrease" + (model.filter == .all ? "" : ".circle.fill"))
                 }
-                .help(model.showInspector ? "Hide details (⌥⌘I)" : "Show details (⌥⌘I)")
-            }
-            toolbarGap
-            ToolbarItem(placement: .primaryAction) {
-                Picker("Filter", selection: $model.filter) {
-                    ForEach(ItemFilter.allCases) { Text($0.rawValue).tag($0) }
-                }
-                .pickerStyle(.menu)
-                .help("Show items by rating")
+                .help(current?.hasRatings == true ? "Show items by rating" : "Items here aren't rated")
+                .disabled(current?.hasRatings != true)
             }
             ToolbarItem(placement: .primaryAction) {
                 SearchField(text: $search) { model.searchField = $0 }
@@ -298,6 +310,53 @@ struct DetailWindowView: View {
     /// macOS 26 and later join neighboring items into one capsule unless they're spaced.
     @ToolbarContentBuilder private var toolbarGap: some ToolbarContent {
         if #available(macOS 26.0, *) { ToolbarSpacer(.fixed, placement: .primaryAction) }
+    }
+}
+
+// These watch their state themselves: written inline in the toolbar, buttons kept looking
+// enabled or disabled after that changed.
+
+private struct HistoryButton: View {
+    @ObservedObject private var model = WindowModel.shared
+    let isBack: Bool
+
+    var body: some View {
+        Button { isBack ? model.goBack() : model.goForward() } label: {
+            Label(isBack ? "Back" : "Forward", systemImage: isBack ? "chevron.backward" : "chevron.forward")
+        }
+        .help(isBack ? "Back (⌘[)" : "Forward (⌘])")
+        .disabled((isBack ? model.backStack : model.forwardStack).isEmpty)
+    }
+}
+
+private struct ScanButton: View {
+    @ObservedObject var state: AppState
+
+    var body: some View {
+        if state.isScanning {
+            Button { state.cancelScan() } label: { Label("Stop Scanning", systemImage: "xmark") }
+                .help("Stop scanning (⌘.)")
+        } else {
+            Button { state.scan() } label: { Label("Scan Again", systemImage: "arrow.clockwise") }
+                .help("Scan again (⌘R)")
+                .disabled(state.isBusy)
+        }
+    }
+}
+
+private struct CleanCategoryButton: View {
+    @ObservedObject var state: AppState
+    @ObservedObject private var model = WindowModel.shared
+
+    var body: some View {
+        let category = state.visibleResults.first { $0.id == model.page }
+        Button { if let category { model.review([category.id]) } } label: {
+            Label((category?.separateCleanupButtonTitle(useTrash: state.useTrash) ?? "Clean Category") + "…",
+                  systemImage: category?.definition.actionLabel.icon ?? "trash")
+                .labelStyle(.titleAndIcon)
+        }
+        .help(category.map { "\($0.definition.title): \($0.definition.actionLabel.text)…" } ?? "")
+        .disabled(category == nil || state.isBusy)
     }
 }
 

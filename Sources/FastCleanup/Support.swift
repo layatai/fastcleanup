@@ -57,6 +57,8 @@ extension CategoryDefinition {
 }
 
 extension CategoryResult {
+    var hasRatings: Bool { items.contains { $0.advice != nil } }
+
     func separateCleanupButtonTitle(useTrash: Bool) -> String {
         switch definition.action {
         case .trash: return useTrash ? "Clean Category" : "Delete Category"

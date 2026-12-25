@@ -48,29 +48,40 @@ struct AppCommands: Commands {
     @ObservedObject var window: WindowModel
 
     private var category: CategoryResult? { state.visibleResults.first { $0.id == window.page } }
-    private var isBusy: Bool { state.isScanning || state.isCleaning || state.isArchiving }
 
     var body: some Commands {
-        SidebarCommands()
         CommandGroup(after: .textEditing) {
             Button("Find") { window.focusSearch() }
                 .keyboardShortcut("f").disabled(category == nil)
         }
         CommandGroup(before: .toolbar) {
-            Button(window.showInspector ? "Hide Inspector" : "Show Inspector") { window.showInspector.toggle() }
+            Button(window.isSidebarHidden ? "Show Sidebar" : "Hide Sidebar") { window.toggleSidebar() }
+                .keyboardShortcut("s", modifiers: [.command, .control])
+            Button(window.showDetails ? "Hide Details" : "Show Details") { window.showDetails.toggle() }
                 .keyboardShortcut("i", modifiers: [.command, .option]).disabled(category == nil)
             Picker("Show Items", selection: $window.filter) {
                 ForEach(DetailWindowView.ItemFilter.allCases) { Text($0.rawValue).tag($0) }
             }
-            .disabled(category == nil)
+            .disabled(category?.hasRatings != true)
             Divider()
         }
+        CommandMenu("Go") {
+            Button("Back") { window.goBack() }.keyboardShortcut("[").disabled(window.backStack.isEmpty)
+            Button("Forward") { window.goForward() }.keyboardShortcut("]").disabled(window.forwardStack.isEmpty)
+            Divider()
+            Button("Overview") {     // also brings back a closed window
+                window.page = WindowModel.overviewID
+                ResultsWindowController.shared.show(state: state)
+            }
+            .keyboardShortcut("1")
+        }
         CommandMenu("Cleanup") {
-            Button("Scan Again") { state.scan() }.keyboardShortcut("r").disabled(isBusy)
+            Button("Scan Again") { state.scan() }.keyboardShortcut("r").disabled(state.isBusy)
+            Button("Stop Scanning") { state.cancelScan() }.keyboardShortcut(".").disabled(!state.isScanning)
             Divider()
             Button("Clean Selected Categories…") { review(state.selected) }.disabled(!state.canCleanSelection)
             Button("Clean This Category…") { if let category { review([category.id]) } }
-                .disabled(category == nil || isBusy)
+                .disabled(category == nil || state.isBusy)
             Divider()
             Button("Archive Inactive Projects…") { ProjectArchiveWindowController.shared.show(state: state) }
         }

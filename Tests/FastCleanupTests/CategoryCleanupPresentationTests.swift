@@ -138,4 +138,19 @@ final class RatingFilterTests: XCTestCase {
         XCTAssertEqual(shown(.keep), [2])
         XCTAssertEqual(shown(.inUse), [3])
     }
+
+    @MainActor func testBackAndForwardSkipRemovedPages() {
+        let model = WindowModel()
+        for page in ["a", "b", "a"] { model.page = page }
+        model.goBack()
+        XCTAssertEqual(model.page, "b")
+        XCTAssertEqual(model.forwardStack, ["a"])
+        model.keepPages(["a"])                                  // a cleanup removed "b", the open page
+        XCTAssertEqual(model.page, WindowModel.overviewID)
+        XCTAssertEqual(model.backStack, [WindowModel.overviewID, "a"])
+        model.goBack()
+        XCTAssertEqual(model.page, "a")
+        model.page = "c"                                        // a new page ends Forward
+        XCTAssertTrue(model.forwardStack.isEmpty)
+    }
 }

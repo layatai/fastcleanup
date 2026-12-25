@@ -248,7 +248,7 @@ enum CategoryCatalog {
         // ---- Non-destructive node_modules optimization (APFS clone dedupe) -------
         if CommandRunner.hasBinary("fclones") && CommandRunner.isAPFS(home) {
             defs.append(.init(
-                id: "node-modules-dedupe", title: "Optimize node_modules (dedupe)",
+                id: "node-modules-dedupe", title: "Deduplicate node_modules",
                 subtitle: "Share identical files via APFS clones — projects keep working",
                 systemImage: "square.on.square.dashed", tintHex: "16A34A", safety: .safe,
                 roots: [home], strategy: .command(sizingRoots: []),
